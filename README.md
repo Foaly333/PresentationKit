@@ -54,6 +54,25 @@ InteractiveElement.elements(from: markers, page: i, pageSizePt: size,
                             kinds: config.elementKinds)
 ```
 
+## Beamer (externes Display)
+
+`PresentationView` spiegelt die Praesentation selbststaendig auf einen
+angeschlossenen Beamer bzw. AirPlay-Empfaenger — die einbindende App braucht
+**weder AppDelegate noch Info.plist-Eintrag**.
+
+- **iOS 27+:** Apps mit dem iOS-27-SDK bekommen die Scene mit der Rolle
+  `.windowExternalDisplayNonInteractive` nicht mehr automatisch. Ein
+  unsichtbarer View-Controller in `PresentationView` registriert deshalb
+  `UISceneAccessory.externalNonInteractive(sceneConfiguration:userInfo:)`,
+  solange die Praesentation angezeigt wird; der paketinterne
+  `ExternalDisplaySceneDelegate` haengt die Spiegelansicht ein.
+- **iOS 26:** Fallback ueber die automatisch verbundene Scene
+  (`ExternalDisplayController` sucht sie in `connectedScenes`).
+
+Je Laufzeit ist genau einer der beiden Wege aktiv. Ein eigener Scene-Delegate
+der App fuer die Beamer-Rolle ist ueberfluessig und sollte entfallen, damit
+nicht zwei Fenster konkurrieren.
+
 ## Wire-Format
 
 Die JSON-Blobs an den Seiten (`interactiveElementsData`, `contextData`)

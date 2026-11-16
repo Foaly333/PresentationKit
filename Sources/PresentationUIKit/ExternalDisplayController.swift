@@ -2,13 +2,21 @@
 //  ExternalDisplayController.swift
 //  PresentationUIKit
 //
-//  Anbindung des externen Displays (Beamer). Externe Bildschirme verbinden
-//  sich seit iOS 13 als eigene `UIWindowScene` mit der Rolle
-//  `.windowExternalDisplayNonInteractive`; das System erzeugt die Scene
-//  automatisch. Dieser Controller haengt ein `UIWindow` mit der Spiegelansicht
-//  (`PresentationMirrorView`) hinein – auch wenn der Beamer erst waehrend der
-//  laufenden Praesentation angeschlossen wird. Ohne externes Display passiert
-//  nichts (Fallback: Vollbild auf dem Geraet, siehe `PresentationView`).
+//  Anbindung des externen Displays (Beamer) mit zwei Wegen, von denen je
+//  Laufzeit genau einer aktiv ist:
+//
+//  - iOS 27+: Scene-Accessory (`ExternalDisplayAccessory.swift`). Ein
+//    unsichtbarer View-Controller in `PresentationView` registriert den
+//    Accessory; das System verbindet die Beamer-Scene und ruft
+//    `ExternalDisplaySceneDelegate`, der die Spiegelansicht einhaengt.
+//  - iOS 26 (Fallback): Das System erzeugt die Scene mit der Rolle
+//    `.windowExternalDisplayNonInteractive` selbst; dieser Controller sucht sie
+//    in `connectedScenes` und haengt ein `UIWindow` mit der Spiegelansicht
+//    (`PresentationMirrorView`) hinein – auch wenn der Beamer erst waehrend der
+//    laufenden Praesentation angeschlossen wird.
+//
+//  Ohne externes Display passiert nichts (Fallback: Vollbild auf dem Geraet,
+//  siehe `PresentationView`).
 //
 
 import UIKit
@@ -20,10 +28,26 @@ final class ExternalDisplayController {
     private var viewModel: PresentationViewModel?
     private var observers: [NSObjectProtocol] = []
 
-    /// Startet die Spiegelung: verbindet ein bereits vorhandenes externes Display
-    /// sofort und beobachtet spaeteres An-/Abstecken.
+    // Accessory-Weg (iOS 27+). Typen ohne Verfuegbarkeitsannotation, weil
+    // gespeicherte Properties nicht `@available` sein koennen.
+    /// Sitzung der laufenden Praesentation (`userInfo` des Accessorys).
+    private var accessorySession: ExternalDisplaySession?
+    /// View-Controller, an dem der Accessory registriert wird bzw. ist.
+    private weak var accessoryHost: UIViewController?
+    /// `UISceneAccessoryRegistration` der aktiven Registrierung.
+    private var accessoryRegistration: AnyObject?
+
+    /// Startet die Spiegelung. Ab iOS 27 uebernimmt der Scene-Accessory; sonst
+    /// wird ein bereits vorhandenes externes Display sofort verbunden und
+    /// spaeteres An-/Abstecken beobachtet.
     func start(viewModel: PresentationViewModel) {
         self.viewModel = viewModel
+        if #available(iOS 27, *) {
+            accessorySession?.invalidate()
+            accessorySession = ExternalDisplaySession(viewModel: viewModel)
+            registerAccessoryIfPossible()
+            return
+        }
         connectExternalSceneIfPresent()
 
         let center = NotificationCenter.default
@@ -41,8 +65,15 @@ final class ExternalDisplayController {
         })
     }
 
-    /// Beendet die Spiegelung und gibt das Fenster frei.
+    /// Beendet die Spiegelung und gibt das Fenster frei. Meldet dem ViewModel
+    /// in jedem Fall `connected: false` — unabhaengig davon, ob und wann das
+    /// System `sceneDidDisconnect` liefert.
     func end() {
+        if #available(iOS 27, *) {
+            unregisterAccessory()
+        }
+        accessorySession?.invalidate()
+        accessorySession = nil
         for entry in observers {
             NotificationCenter.default.removeObserver(entry)
         }
@@ -53,7 +84,59 @@ final class ExternalDisplayController {
         viewModel = nil
     }
 
-    // MARK: - Intern
+    // MARK: - Accessory (iOS 27+)
+
+    /// Vom Accessory-View-Controller aus `viewDidAppear` gemeldet.
+    @available(iOS 27, *)
+    func attachAccessoryHost(_ host: UIViewController) {
+        if let current = accessoryHost, current !== host {
+            unregisterAccessory()
+        }
+        accessoryHost = host
+        registerAccessoryIfPossible()
+    }
+
+    /// Vom Accessory-View-Controller beim Abbau gemeldet.
+    @available(iOS 27, *)
+    func detachAccessoryHost(_ host: UIViewController) {
+        guard accessoryHost === host else { return }
+        unregisterAccessory()
+        accessoryHost = nil
+    }
+
+    /// Registriert den Accessory, sobald Sitzung und Host-Controller vorliegen
+    /// (die Reihenfolge von `onAppear` und `viewDidAppear` ist nicht fest).
+    @available(iOS 27, *)
+    private func registerAccessoryIfPossible() {
+        guard
+            accessoryRegistration == nil,
+            let host = accessoryHost,
+            let session = accessorySession,
+            session.isActive
+        else { return }
+
+        // Ohne Namen und Rolle: Die Rolle setzt das System, ein Info.plist-
+        // Eintrag der App wird nicht gebraucht.
+        let configuration = UISceneConfiguration()
+        configuration.delegateClass = ExternalDisplaySceneDelegate.self
+        let accessory = UISceneAccessory.externalNonInteractive(
+            sceneConfiguration: configuration,
+            userInfo: session
+        )
+        let registration = host.registerSceneAccessory(accessory)
+        registration.isEnabled = true
+        accessoryRegistration = registration
+    }
+
+    @available(iOS 27, *)
+    private func unregisterAccessory() {
+        if let registration = accessoryRegistration as? UISceneAccessoryRegistration {
+            accessoryHost?.unregisterSceneAccessory(registration)
+        }
+        accessoryRegistration = nil
+    }
+
+    // MARK: - Intern (iOS 26)
 
     private func connectExternalSceneIfPresent() {
         guard window == nil, let viewModel else { return }

@@ -199,10 +199,24 @@ public struct PresentationView: View {
         } message: {
             Text(imageError ?? "")
         }
+        .background { externalDisplayAnchor }
         .onAppear { externalDisplay.start(viewModel: viewModel) }
         .onDisappear {
             viewModel.end()
             externalDisplay.end()
+        }
+    }
+
+    // MARK: - Beamer
+
+    /// Ab iOS 27 registriert dieser unsichtbare Anker den Scene-Accessory fuer
+    /// den Beamer (siehe `ExternalDisplayAccessory.swift`); unter iOS 26 leer.
+    @ViewBuilder
+    private var externalDisplayAnchor: some View {
+        if #available(iOS 27, *) {
+            ExternalDisplayAccessoryView(controller: externalDisplay)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
