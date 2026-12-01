@@ -1,16 +1,6 @@
 {
   "sourceLanguage" : "de",
   "strings" : {
-    "(%lld min)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "(%lld min)"
-          }
-        }
-      }
-    },
     "%@ · noch %lld min" : {
       "localizations" : {
         "en" : {
@@ -31,8 +21,26 @@
         }
       }
     },
-    "%lld" : {
-
+    "%lld" : {},
+    "%lld Phasen hinter Soll" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld phases behind schedule"
+          }
+        }
+      }
+    },
+    "%lld Phasen vor Soll" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld phases ahead of schedule"
+          }
+        }
+      }
     },
     "%lld min" : {
       "localizations" : {
@@ -44,12 +52,52 @@
         }
       }
     },
+    "(%lld min)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(%lld min)"
+          }
+        }
+      }
+    },
     "+1 min" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "+1 min"
+          }
+        }
+      }
+    },
+    "1 Phase hinter Soll" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 phase behind schedule"
+          }
+        }
+      }
+    },
+    "1 Phase vor Soll" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 phase ahead of schedule"
+          }
+        }
+      }
+    },
+    "1 s bis 180 min, z. B. 7 oder 2:30" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 s to 180 min, e.g. 7 or 2:30"
           }
         }
       }
@@ -94,6 +142,16 @@
         }
       }
     },
+    "Aktuelle Phase" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current phase"
+          }
+        }
+      }
+    },
     "Annotationen dieser Seite löschen?" : {
       "localizations" : {
         "en" : {
@@ -110,6 +168,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear annotations"
+          }
+        }
+      }
+    },
+    "Ansicht" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View"
           }
         }
       }
@@ -224,6 +292,26 @@
         }
       }
     },
+    "Begleitseite %lld von %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Companion page %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Begleitspalte" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Companion column"
+          }
+        }
+      }
+    },
     "Beschreibung schließen" : {
       "localizations" : {
         "en" : {
@@ -294,22 +382,22 @@
         }
       }
     },
+    "Blättert weiter." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advances to the next slide."
+          }
+        }
+      }
+    },
     "Die Auswahl konnte nicht als Bild eingefügt werden." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The selection could not be inserted as an image."
-          }
-        }
-      }
-    },
-    "Die referenzierte URL oder der Anhang konnte nicht aufgelöst werden." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The referenced URL or attachment could not be resolved."
           }
         }
       }
@@ -324,12 +412,32 @@
         }
       }
     },
+    "Die referenzierte URL oder der Anhang konnte nicht aufgelöst werden." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The referenced URL or attachment could not be resolved."
+          }
+        }
+      }
+    },
     "Einfrieren" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Freeze"
+          }
+        }
+      }
+    },
+    "Ende der Präsentation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End of presentation"
           }
         }
       }
@@ -364,6 +472,26 @@
         }
       }
     },
+    "Im Soll" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On schedule"
+          }
+        }
+      }
+    },
+    "Kein Timer aktiv." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No timer running."
+          }
+        }
+      }
+    },
     "Keine Agenda verfügbar." : {
       "localizations" : {
         "en" : {
@@ -374,12 +502,42 @@
         }
       }
     },
+    "Keine Begleitseite zu dieser Seite." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No companion page for this page."
+          }
+        }
+      }
+    },
     "Keine Beschreibung hinterlegt." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "No description available."
+          }
+        }
+      }
+    },
+    "Keine Phase hinterlegt." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No phase assigned."
+          }
+        }
+      }
+    },
+    "Keine weitere Phase." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No further phase."
           }
         }
       }
@@ -414,6 +572,77 @@
         }
       }
     },
+    "Minuten oder m:ss" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minutes or m:ss"
+          }
+        }
+      }
+    },
+    "Neu starten" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart"
+          }
+        }
+      }
+    },
+    "Nächste Begleitseite" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next companion page"
+          }
+        }
+      }
+    },
+    "Nächste Folie" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next slide"
+          }
+        }
+      }
+    },
+    "Nächste Folie, Seite %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next slide, page %lld"
+          }
+        }
+      }
+    },
+    "Nächste Phase" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next phase"
+          }
+        }
+      }
+    },
+    "Nächste Seite" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next Page"
+          }
+        }
+      }
+    },
+    "OK" : {},
     "Ohne Speicherung" : {
       "localizations" : {
         "en" : {
@@ -424,8 +653,15 @@
         }
       }
     },
-    "OK" : {
-
+    "Originalgröße" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actual Size"
+          }
+        }
+      }
     },
     "Pause" : {
       "localizations" : {
@@ -453,6 +689,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plan +%lld min"
+          }
+        }
+      }
+    },
+    "Regie" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Director"
           }
         }
       }
@@ -517,22 +763,12 @@
         }
       }
     },
-    "Steuerleiste aufklappen" : {
+    "Soll laut Plan" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Expand toolbar"
-          }
-        }
-      }
-    },
-    "Steuerleiste einklappen" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Collapse toolbar"
+            "value" : "Scheduled"
           }
         }
       }
@@ -557,6 +793,36 @@
         }
       }
     },
+    "Steuerleiste aufklappen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand toolbar"
+          }
+        }
+      }
+    },
+    "Steuerleiste einklappen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse toolbar"
+          }
+        }
+      }
+    },
+    "Uhrzeit" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time"
+          }
+        }
+      }
+    },
     "Verbleibende Zeit %@" : {
       "localizations" : {
         "en" : {
@@ -567,12 +833,92 @@
         }
       }
     },
+    "Vergrößern" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom In"
+          }
+        }
+      }
+    },
+    "Verkleinern" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom Out"
+          }
+        }
+      }
+    },
+    "Vollbild" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Screen"
+          }
+        }
+      }
+    },
+    "Vorherige Begleitseite" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous companion page"
+          }
+        }
+      }
+    },
+    "Vorige Seite" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Page"
+          }
+        }
+      }
+    },
+    "Vorschau" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview"
+          }
+        }
+      }
+    },
     "Whiteboard" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Whiteboard"
+          }
+        }
+      }
+    },
+    "Zoom zurücksetzen" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset zoom"
+          }
+        }
+      }
+    },
+    "noch %lld min" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld min left"
           }
         }
       }

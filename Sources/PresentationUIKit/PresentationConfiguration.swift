@@ -29,6 +29,11 @@ public struct PresentationConfiguration {
     /// Soll-Chip und Agenda-Popover (nur wirksam, wenn die Sitzung eine
     /// Agenda-Eingabe traegt).
     public var showsAgenda = true
+    /// Ansichtsmodi des Praesentatorgeraets (Vollbild, Vorschau mit naechster
+    /// Folie, Regie mit Phase und Soll-Stand, mit `PresentationCompanion`
+    /// die Begleitspalte) samt Umschalter in der Steuerleiste und ⌘1–⌘4. Wirksam nur bei regulaerer Breite (iPad, Mac);
+    /// der Beamer zeigt in jedem Modus nur die Folie. Aus: immer Vollbild.
+    public var showsPresenterLayouts = true
 
     /// Element-Registry: Darstellung fuer eigene Marker-Typen, Schluessel ist
     /// `InteractiveElement.kind`. Die View wird an der Element-Position im

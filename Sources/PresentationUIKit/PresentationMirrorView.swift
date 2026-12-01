@@ -6,7 +6,10 @@
 //  zeigt die aktuelle Seite plus Live-Zeichnung aus dem gemeinsamen
 //  `PresentationViewModel`, dazu Laserpointer und Arbeitsphasen-Countdown.
 //  Blackout und Freeze wirken ausschliesslich hier – auf dem Geraet bleibt
-//  das Live-Bild sichtbar.
+//  das Live-Bild sichtbar. Der Ansichtsmodus des Geraets spielt hier keine
+//  Rolle (immer nur die Folie); der Zoom dagegen schon: Der Beamer zeigt
+//  denselben Ausschnitt wie das Geraet. Der eingefrorene Stand haelt den
+//  Ausschnitt zum Zeitpunkt des Einfrierens fest.
 //
 
 import SwiftUI
@@ -48,42 +51,48 @@ struct PresentationMirrorView: View {
         }
     }
 
-    @ViewBuilder
+    /// Wie auf dem Geraet im kanonischen Rahmen layoutet und per
+    /// `scaleEffect` eingepasst; die Ebenen transformiert der Zoom gemeinsam.
+    /// Die Zeichnung wird dagegen nur fuer den sichtbaren Ausschnitt gerendert
+    /// (in entsprechend hoeherer Aufloesung) und liegt ausserhalb der
+    /// Transformation — so bleibt sie auch bei 5× scharf.
     private func content(in available: CGSize) -> some View {
-        ZStack {
-            pageBackground
-            // Eingefuegte Bilder — dieselbe Ebene wie auf dem Geraet, hier auf
-            // die Beamer-Flaeche skaliert.
-            PageImagesLayer(viewModel: viewModel)
-            if let drawingImage = renderedDrawing() {
+        let canonical = viewModel.canonicalSize
+        let zoom = viewModel.pageZoom
+        let scale = Self.scaleFactor(for: canonical, in: available)
+        return ZStack(alignment: .topLeading) {
+            ZStack {
+                pageBackground
+                // Eingefuegte Bilder — dieselbe Ebene wie auf dem Geraet.
+                PageImagesLayer(viewModel: viewModel)
+                // Identische Abdeckflaechen wie auf dem Geraet — der Beamer
+                // deckt auf, sobald auf dem Geraet aufgetippt wird.
+                RevealMirrorOverlay(viewModel: viewModel)
+            }
+            .frame(width: canonical.width, height: canonical.height)
+            .modifier(PageZoomEffect(zoom: zoom))
+
+            if let drawingImage = renderedDrawing(zoom: zoom) {
                 Image(uiImage: drawingImage)
                     .resizable()
+                    .frame(width: canonical.width, height: canonical.height)
+            }
+            // Der Punkt liegt im kanonischen Raum und zeigt dorthin, wo auf
+            // dem Geraet getippt wird; er waechst beim Zoomen nicht mit.
+            if let point = viewModel.laserPointerPosition {
+                LaserPointerDotView(position: zoom.framePoint(for: point))
             }
         }
-        // Identische Abdeckflaechen wie auf dem Geraet — der Beamer deckt auf,
-        // sobald auf dem Geraet aufgetippt wird.
-        .overlay { RevealMirrorOverlay(viewModel: viewModel) }
-        // Als Overlay auf der Seitenflaeche – so beeinflusst der Punkt das Layout
-        // nicht und liegt im selben Rechteck wie das Seitenbild.
-        .overlay { laserPointer }
-        .aspectRatio(viewModel.aspectRatio, contentMode: .fit)
+        .frame(width: canonical.width, height: canonical.height)
+        .clipped()
+        .scaleEffect(scale)
         .frame(width: available.width, height: available.height)
     }
 
-    /// Der Punkt liegt im kanonischen Raum und wird auf die tatsaechliche
-    /// Beamer-Flaeche umgerechnet – dadurch zeigt er dorthin, wo getippt wird.
-    @ViewBuilder
-    private var laserPointer: some View {
-        if let point = viewModel.laserPointerPosition {
-            GeometryReader { bounds in
-                LaserPointerDotView(
-                    position: CGPoint(
-                        x: point.x / viewModel.canonicalSize.width * bounds.size.width,
-                        y: point.y / viewModel.canonicalSize.height * bounds.size.height
-                    )
-                )
-            }
-        }
+    private static func scaleFactor(for canonical: CGSize, in available: CGSize) -> CGFloat {
+        guard available.width > 0, available.height > 0,
+              canonical.width > 0, canonical.height > 0 else { return 1 }
+        return min(available.width / canonical.width, available.height / canonical.height)
     }
 
     @ViewBuilder
@@ -98,11 +107,13 @@ struct PresentationMirrorView: View {
 
     /// Rendert die Live-Zeichnung im kanonischen Seitenraum – dadurch liegen
     /// die Striche auf dem Beamer exakt an derselben Stelle wie auf dem Geraet.
-    private func renderedDrawing() -> UIImage? {
+    /// Im Zoom nur den sichtbaren Ausschnitt, mit dem Zoomfaktor hochgerechnet
+    /// (gleiche Pixelzahl wie ohne Zoom).
+    private func renderedDrawing(zoom: PageZoom) -> UIImage? {
         guard !viewModel.currentDrawing.strokes.isEmpty else { return nil }
         return viewModel.currentDrawing.image(
-            from: CGRect(origin: .zero, size: viewModel.canonicalSize),
-            scale: 2
+            from: zoom.visibleRect(in: viewModel.canonicalSize),
+            scale: 2 * zoom.scale
         )
     }
 }

@@ -24,12 +24,14 @@ struct InteractiveContentTests {
     private func viewModel(
         attachmentResolver: ((String) -> MediaTarget?)? = nil
     ) -> PresentationViewModel {
-        PresentationViewModel(
+        let sut = PresentationViewModel(
             pages: [],
             store: TransientPresentationStore(),
             attachmentResolver: attachmentResolver,
             saveDelay: .zero
         )
+        sut.start()
+        return sut
     }
 
     @Test("Timer-Element startet den Arbeitsphasen-Countdown")

@@ -58,12 +58,15 @@ struct PresentationViewModelTests {
         store: PresentationPageStore = TransientPresentationStore(),
         attachmentResolver: ((String) -> MediaTarget?)? = nil
     ) -> PresentationViewModel {
-        PresentationViewModel(
+        let sut = PresentationViewModel(
             pages: pages,
             store: store,
             attachmentResolver: attachmentResolver,
             saveDelay: .zero
         )
+        // Wie die Ansicht beim ersten Erscheinen: erste Seite laden.
+        sut.start()
+        return sut
     }
 
     /// Kleines, echtes PNG – Grundlage fuer die Thumbnail-Erzeugung via ImageIO.
@@ -141,6 +144,42 @@ struct PresentationViewModelTests {
         #expect(sut.pageLabel == "1/3")
     }
 
+    @Test("Init laedt die erste Seite nicht, erst start() — und nur einmal")
+    func start_loadsFirstPageOnceAndInitDoesNot() {
+        let pages = [TransientPresentationPage(order: 0, baseImageData: Self.samplePNG()),
+                     TransientPresentationPage(order: 1)]
+        pages[0].drawingData = Self.sampleDrawing().dataRepresentation()
+        let sut = PresentationViewModel(pages: pages, store: TransientPresentationStore(), saveDelay: .zero)
+
+        // Nach init: nichts gelesen.
+        #expect(!sut.hasLoadedPage)
+        #expect(sut.currentBaseImage == nil)
+        #expect(sut.currentDrawing.strokes.isEmpty)
+        #expect(sut.drawingVersion == 0)
+
+        sut.start()
+        #expect(sut.hasLoadedPage)
+        #expect(sut.currentBaseImage != nil)
+        #expect(sut.currentDrawing.strokes.count == 1)
+        let version = sut.drawingVersion
+
+        // Erneutes Erscheinen der Ansicht laedt nicht nochmals.
+        sut.start()
+        #expect(sut.drawingVersion == version)
+    }
+
+    @Test("start() nach einem Seitenwechsel springt nicht auf die erste Seite zurueck")
+    func start_afterPageChange_keepsCurrentPage() {
+        let sut = makeSut(pages: Self.pages([0, 1]))
+        sut.showNextPage()
+        let version = sut.drawingVersion
+
+        sut.start()
+
+        #expect(sut.currentIndex == 1)
+        #expect(sut.drawingVersion == version)
+    }
+
     @Test("Navigation respektiert die Seitengrenzen")
     func navigation_respectsBounds() {
         let sut = makeSut(pages: Self.pages([0, 1]))
@@ -161,7 +200,7 @@ struct PresentationViewModelTests {
         let pages = Self.pages([0, 1])
         let sut = makeSut(pages: pages)
 
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         sut.showNextPage()
 
         #expect(!pages[0].drawingData.isEmpty)
@@ -188,10 +227,10 @@ struct PresentationViewModelTests {
         let sut = makeSut(pages: pages)
 
         // Seite 1: ein Strich, Seite 2: zwei Striche, Seite 3: bleibt leer.
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         sut.showNextPage()
         let twoStrokes = PKDrawing(strokes: Self.sampleDrawing().strokes + Self.sampleDrawing().strokes)
-        sut.updateDrawing(twoStrokes)
+        sut.updateDrawing(twoStrokes, version: sut.drawingVersion)
         sut.showNextPage()
         #expect(sut.currentDrawing.strokes.isEmpty)
 
@@ -239,7 +278,7 @@ struct PresentationViewModelTests {
         let pages = Self.pages([0, 1, 2])
         let sut = makeSut(pages: pages)
 
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         sut.jump(to: 2)
 
         #expect(!pages[0].drawingData.isEmpty)
@@ -305,7 +344,7 @@ struct PresentationViewModelTests {
         #expect(sut.hasAnnotations(pages[1]))
 
         // Noch ungespeicherte Striche der aktuellen Seite zaehlen bereits.
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         #expect(sut.hasAnnotations(pages[0]))
     }
 
@@ -406,10 +445,23 @@ struct PresentationViewModelTests {
         let pages = Self.pages([0])
         let sut = makeSut(pages: pages)
 
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         sut.end()
 
         #expect(!pages[0].drawingData.isEmpty)
+    }
+
+    @Test("Blaettern ohne neuen Strich schreibt die Zeichnung der Seite nicht erneut")
+    func pageChange_withoutChange_doesNotWriteDrawing() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        // Stand, den ein Speichern ueberschreiben wuerde: bleibt er, wurde nicht geschrieben.
+        let marker = Data([1, 2, 3])
+        pages[0].drawingData = marker
+
+        sut.showNextPage()
+
+        #expect(pages[0].drawingData == marker)
     }
 
     @Test("Zuruecksetzen loescht nur die Annotationen der aktuellen Seite")
@@ -417,7 +469,7 @@ struct PresentationViewModelTests {
         let pages = Self.pages([0, 1])
         pages[1].drawingData = Self.sampleDrawing().dataRepresentation()
         let sut = makeSut(pages: pages)
-        sut.updateDrawing(Self.sampleDrawing())
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
         let versionBefore = sut.drawingVersion
 
         sut.clearCurrentDrawing()
@@ -434,6 +486,138 @@ struct PresentationViewModelTests {
         sut.end()
         let loaded = try? PKDrawing(data: pages[0].drawingData)
         #expect(loaded == nil || loaded?.strokes.isEmpty == true)
+    }
+
+    // MARK: - Zuordnung der Canvas-Meldungen (Version)
+
+    @Test("Meldung mit aktueller Version wird Live-Zeichnung")
+    func updateDrawing_currentVersion_isAccepted() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+
+        sut.updateDrawing(Self.sampleDrawing(), version: sut.drawingVersion)
+
+        #expect(sut.currentDrawing.strokes.count == 1)
+        sut.saveCurrentDrawing()
+        #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 1)
+    }
+
+    @Test("Verspaetete Meldung nach Seitenwechsel landet auf der verlassenen Seite, nicht auf der neuen")
+    func updateDrawing_lateReportAfterPageChange_goesToDepartedPage() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        let versionOfFirstPage = sut.drawingVersion
+        // Seite 1 traegt bereits einen Strich; der zweite kommt erst nach dem Blaettern an.
+        sut.updateDrawing(Self.sampleDrawing(), version: versionOfFirstPage)
+        sut.showNextPage()
+
+        let twoStrokes = PKDrawing(strokes: Self.sampleDrawing().strokes + Self.sampleDrawing().strokes)
+        sut.updateDrawing(twoStrokes, version: versionOfFirstPage)
+
+        // Die neue Seite bleibt unberuehrt …
+        #expect(sut.currentDrawing.strokes.isEmpty)
+        sut.saveCurrentDrawing()
+        let secondPage = try? PKDrawing(data: pages[1].drawingData)
+        #expect(secondPage == nil || secondPage?.strokes.isEmpty == true)
+        // … der verspaetete Strich gehoert der verlassenen Seite.
+        #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 2)
+    }
+
+    @Test("Meldungen zu noch aelteren Versionen werden verworfen")
+    func updateDrawing_staleVersion_isDiscarded() {
+        let pages = Self.pages([0, 1, 2])
+        let sut = makeSut(pages: pages)
+        let versionOfFirstPage = sut.drawingVersion
+        sut.showNextPage()
+        sut.showNextPage()
+
+        sut.updateDrawing(Self.sampleDrawing(), version: versionOfFirstPage)
+
+        #expect(sut.currentDrawing.strokes.isEmpty)
+        for page in pages {
+            let drawing = try? PKDrawing(data: page.drawingData)
+            #expect(drawing == nil || drawing?.strokes.isEmpty == true)
+        }
+    }
+
+    @Test("Verspaetete Meldung nach Zeichnung loeschen bringt nichts zurueck")
+    func updateDrawing_lateReportAfterClear_isDiscarded() {
+        let pages = Self.pages([0])
+        let sut = makeSut(pages: pages)
+        let versionBeforeClear = sut.drawingVersion
+        sut.updateDrawing(Self.sampleDrawing(), version: versionBeforeClear)
+
+        sut.clearCurrentDrawing()
+        sut.updateDrawing(Self.sampleDrawing(), version: versionBeforeClear)
+
+        #expect(sut.currentDrawing.strokes.isEmpty)
+        #expect(pages[0].drawingData.isEmpty)
+    }
+
+    // MARK: - Zeichenflaeche (Neuaufbau, P2)
+
+    @Test("Neu angemeldete Flaeche bekommt die aktuelle Live-Zeichnung samt Version")
+    func attachDrawingSurface_providesCurrentDrawing() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        let first = sut.attachDrawingSurface()
+        sut.updateDrawing(Self.sampleDrawing(), version: first.version, surface: first.surface)
+
+        // Moduswechsel: SwiftUI baut die Flaeche neu auf.
+        let second = sut.attachDrawingSurface()
+
+        #expect(second.surface != first.surface)
+        #expect(second.version == sut.drawingVersion)
+        #expect(second.drawing.strokes.count == 1)
+    }
+
+    @Test("Meldung einer abgeloesten Flaeche ueberschreibt die Zeichnung nicht, auch bei gleicher Version")
+    func updateDrawing_fromReplacedSurface_isDiscarded() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        let first = sut.attachDrawingSurface()
+        sut.updateDrawing(Self.sampleDrawing(), version: first.version, surface: first.surface)
+        let second = sut.attachDrawingSurface()
+
+        // Die alte Flaeche meldet einen leeren Stand (leer gestartetes oder
+        // veraltetes Canvas) — er darf nichts ueberschreiben.
+        sut.updateDrawing(PKDrawing(), version: first.version, surface: first.surface)
+
+        #expect(sut.currentDrawing.strokes.count == 1)
+        sut.saveCurrentDrawing()
+        #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 1)
+
+        // Die neue Flaeche schreibt weiter auf ihren Stand.
+        let twoStrokes = PKDrawing(strokes: Self.sampleDrawing().strokes + Self.sampleDrawing().strokes)
+        sut.updateDrawing(twoStrokes, version: second.version, surface: second.surface)
+        #expect(sut.currentDrawing.strokes.count == 2)
+    }
+
+    @Test("Abgeloeste Flaeche kann auch die verlassene Seite nicht mehr veraendern")
+    func updateDrawing_fromReplacedSurface_doesNotTouchDepartedPage() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        let first = sut.attachDrawingSurface()
+        sut.updateDrawing(Self.sampleDrawing(), version: first.version, surface: first.surface)
+        sut.showNextPage()
+        _ = sut.attachDrawingSurface()
+
+        sut.updateDrawing(PKDrawing(), version: first.version, surface: first.surface)
+
+        #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 1)
+    }
+
+    @Test("Verspaetete Meldung der aktiven Flaeche landet weiter auf der verlassenen Seite (E2)")
+    func updateDrawing_lateReportOfActiveSurface_goesToDepartedPage() {
+        let pages = Self.pages([0, 1])
+        let sut = makeSut(pages: pages)
+        let lease = sut.attachDrawingSurface()
+        sut.showNextPage()
+
+        sut.updateDrawing(Self.sampleDrawing(), version: lease.version, surface: lease.surface)
+
+        #expect(sut.currentDrawing.strokes.isEmpty)
+        #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 1)
     }
 
     // MARK: - Whiteboard

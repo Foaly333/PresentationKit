@@ -5,7 +5,12 @@
 //  Vollbild-Praesentationsansicht: Seitenbild + PencilKit-Canvas, Seitenleiste
 //  und Grid-Overlay fuer den Direktsprung, Laserpointer, Arbeitsphasen-Timer,
 //  Steuerleiste und Anbindung des externen Displays. Ohne Beamer laeuft die
-//  Praesentation im Vollbild auf dem Geraet.
+//  Praesentation im Vollbild auf dem Geraet. Bei regulaerer Breite (iPad, Mac)
+//  waehlt der Praesentator zusaetzlich die Ansichten Vorschau, Regie und — mit
+//  `PresentationCompanion` — die Begleitspalte: die
+//  aktuelle Folie bleibt dieselbe beschreibbare Seitenflaeche, daneben (im
+//  Hochformat darunter) eine Nebenspalte. Zoom transformiert die gesamte
+//  Seitenflaeche; alle Eingaben bleiben kanonisch.
 //
 //  Oeffentliches API des Pakets: Seiten + Store + optionale Agenda-Eingabe,
 //  Anhang-Aufloesung, Konfiguration und Steuerleisten-Slot. Alles Weitere
@@ -21,12 +26,17 @@ import UniformTypeIdentifiers
 public struct PresentationView: View {
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var viewModel: PresentationViewModel
     @State private var externalDisplay = ExternalDisplayController()
     /// Ecke des eingeklappten Steuerleisten-Symbols; bleibt ueber
     /// Ein-/Ausklappen hinweg erhalten.
     @State private var collapsedToolbarCorner: ToolbarCorner = .bottomTrailing
+    /// Gemessene Breite der Steuerleiste und der Timer-Kapsel; entscheiden,
+    /// ob die Kapsel neben oder ueber der Leiste sitzt.
+    @State private var toolbarWidth: CGFloat = 0
+    @State private var timerCapsuleWidth: CGFloat = 0
     private let configuration: PresentationConfiguration
     private let toolbarAccessory: AnyView?
 
@@ -49,12 +59,15 @@ public struct PresentationView: View {
     /// Baut die Praesentation aus Seiten und Store. `agendaInput` speist den
     /// Soll-Chip, `attachmentResolver` loest Anhang-Referenzen der
     /// Medien-Elemente auf, `toolbarAccessory` haengt App-Chrome in die
-    /// Steuerleiste (rechte Zone).
+    /// Steuerleiste (rechte Zone). `companion` liefert Begleitseiten je Seite
+    /// fuer den Modus „Begleitspalte“ (nur auf dem Geraet, nie am Beamer);
+    /// ohne Companion gibt es den Modus nicht.
     public init(
         pages: [any PresentationPage],
         store: PresentationPageStore,
         agendaInput: (items: [AgendaItem], slotIntervals: [DateInterval])? = nil,
         attachmentResolver: ((String) -> MediaTarget?)? = nil,
+        companion: PresentationCompanion? = nil,
         configuration: PresentationConfiguration = PresentationConfiguration(),
         toolbarAccessory: AnyView? = nil
     ) {
@@ -62,7 +75,9 @@ public struct PresentationView: View {
             pages: pages,
             store: store,
             agendaInput: agendaInput,
-            attachmentResolver: attachmentResolver
+            attachmentResolver: attachmentResolver,
+            allowsPresenterLayouts: configuration.showsPresenterLayouts,
+            companion: companion
         ))
         self.configuration = configuration
         self.toolbarAccessory = toolbarAccessory
@@ -70,20 +85,15 @@ public struct PresentationView: View {
 
     public var body: some View {
         GeometryReader { geometry in
+            let layout = viewModel.effectiveLayout(isRegularWidth: supportsPresenterLayouts)
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                pageSurface(in: geometry.size)
-
-                imageMenuAnchor(in: geometry.size)
-
-                // Ohne Beamer laeuft der Countdown im Geraete-Vollbild mit.
-                if configuration.showsTimer, !viewModel.isExternalDisplayConnected {
-                    VStack {
-                        SessionTimerOverlay(timer: viewModel.sessionTimer)
-                            .padding(.top, 24)
-                        Spacer()
-                    }
+                // Die Seitenflaeche entsteht erst, wenn `start()` die erste
+                // Seite geladen hat — so baut das Canvas nicht zuerst eine
+                // leere Zeichnung auf, die sofort ersetzt wird.
+                if viewModel.hasLoadedPage {
+                    presenterContent(in: geometry.size, layout: layout)
                 }
 
                 VStack {
@@ -107,28 +117,31 @@ public struct PresentationView: View {
                             insertWhiteboard: {
                                 viewModel.insertWhiteboardPage()
                             },
+                            layout: layout,
+                            showsLayoutMenu: allowsLayoutSwitching,
                             accessory: toolbarAccessory
                         )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-
-                // Kontext-Karte des aktuellen Materials, oben rechts unter dem
-                // Beamer-Badge — reine Regieinfo auf dem Geraet.
-                if viewModel.showsPageContext,
-                   let context = viewModel.currentPageContext {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            PageContextOverlay(context: context) {
-                                viewModel.showsPageContext = false
-                            }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                            toolbarWidth = $0
                         }
-                        .padding(.trailing, 24)
-                        .padding(.top, 64)
-                        Spacer()
+                        .modifier(TimerCapsulePlacement(
+                            capsule: timerCapsule,
+                            position: TimerCapsulePosition.position(
+                                containerWidth: geometry.size.width,
+                                toolbarWidth: toolbarWidth,
+                                capsuleWidth: timerCapsuleWidth
+                            )
+                        ))
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let timerCapsule {
+                        // Eingeklappte Leiste: die Kapsel bleibt unten in der
+                        // Mitte sichtbar; der Ausklapp-Knopf sitzt in einer Ecke
+                        // (`ToolbarCorner`) und wird nicht verdeckt.
+                        timerCapsule
+                            .padding(.bottom, 8)
+                            .transition(.opacity)
                     }
-                    .transition(.opacity)
                 }
 
                 sidebar
@@ -165,6 +178,13 @@ public struct PresentationView: View {
             .animation(.easeInOut(duration: 0.2), value: viewModel.showsPageGrid)
             .animation(.spring(duration: 0.3), value: viewModel.isToolbarCollapsed)
             .animation(.easeInOut(duration: 0.2), value: viewModel.activeQuiz != nil)
+            .animation(.easeInOut(duration: 0.25), value: layout)
+        }
+        .background {
+            PresentationKeyboardShortcuts(
+                viewModel: viewModel,
+                allowsLayoutShortcuts: allowsLayoutSwitching
+            )
         }
         .statusBarHidden()
         .sheet(item: $presentedMedium) { medium in
@@ -200,11 +220,25 @@ public struct PresentationView: View {
             Text(imageError ?? "")
         }
         .background { externalDisplayAnchor }
-        .onAppear { externalDisplay.start(viewModel: viewModel) }
+        .onAppear {
+            // Erst hier laden: `init` laeuft bei jeder Neuberechnung der
+            // Elternansicht und darf nichts Teures tun (S15).
+            viewModel.start()
+            externalDisplay.start(viewModel: viewModel)
+        }
         .onDisappear {
             viewModel.end()
             externalDisplay.end()
         }
+    }
+
+    // MARK: - Timer-Kapsel
+
+    /// Kapsel des laufenden, pausierten oder abgelaufenen Timers; nil ohne
+    /// aktiven Timer oder bei abgeschaltetem Timer.
+    private var timerCapsule: TimerCapsuleSlot? {
+        guard configuration.showsTimer, viewModel.sessionTimer.isActive else { return nil }
+        return TimerCapsuleSlot(timer: viewModel.sessionTimer) { timerCapsuleWidth = $0 }
     }
 
     // MARK: - Beamer
@@ -245,13 +279,13 @@ public struct PresentationView: View {
 
     /// Unsichtbarer 1-pt-Anker an der Langdruck-Position, umgerechnet vom
     /// kanonischen Raum in die aeusseren Koordinaten (die Seitenflaeche liegt
-    /// zentriert und per `scaleEffect` skaliert — Popover-Anker muessen
-    /// ausserhalb der Skalierung liegen). Das Einfuege-Menue erscheint als
-    /// Popover genau am gedrueckten Punkt.
+    /// zentriert, gezoomt und per `scaleEffect` skaliert — Popover-Anker
+    /// muessen ausserhalb der Skalierung liegen). Das Einfuege-Menue erscheint
+    /// als Popover genau am gedrueckten Punkt.
     private func imageMenuAnchor(in available: CGSize) -> some View {
         let canonical = viewModel.canonicalSize
         let scale = scaleFactor(for: canonical, in: available)
-        let point = imageMenuPoint ?? .zero
+        let point = viewModel.pageZoom.framePoint(for: imageMenuPoint ?? .zero)
         return Color.clear
             .frame(width: 1, height: 1)
             .position(x: available.width / 2 + (point.x - canonical.width / 2) * scale,
@@ -307,23 +341,151 @@ public struct PresentationView: View {
         return try? Data(contentsOf: url)
     }
 
+    // MARK: - Ansichtsmodi
+
+    /// Vorschau und Regie nur bei regulaerer Breite und nicht auf dem iPhone
+    /// (ein grosses iPhone meldet im Querformat ebenfalls regulaere Breite).
+    private var supportsPresenterLayouts: Bool {
+        horizontalSizeClass == .regular && UIDevice.current.userInterfaceIdiom != .phone
+    }
+
+    /// Umschalter und ⌘1–⌘4 erscheinen nur, wo die Modi auch wirken.
+    private var allowsLayoutSwitching: Bool {
+        configuration.showsPresenterLayouts && supportsPresenterLayouts
+    }
+
+    /// Vollbild: die Folie auf der ganzen Flaeche. Vorschau, Regie und
+    /// Begleitspalte: Folie und Nebenspalte (Begleitspalte haelftig); unten bleibt Platz fuer Steuerleiste bzw.
+    /// eingeklapptes Symbol, damit nichts die Spalte verdeckt.
+    ///
+    /// WICHTIG: Alle Modi teilen EINEN Aufbau — nur das Layout (`AnyLayout`)
+    /// und die Nebenspalte wechseln. Die Folie bleibt so ueber jeden Modus-,
+    /// Rotations- und Groessenwechsel dieselbe View-Identitaet: Canvas,
+    /// ToolPicker (samt Lage der Palette) und First Responder entstehen nicht
+    /// neu. Getrennte Zweige (`if` Vollbild / `else` Spalte) bauten die
+    /// Zeichenflaeche bei jedem Wechsel von und zu Vollbild ab und neu auf.
+    private func presenterContent(in size: CGSize, layout: PresenterLayout) -> some View {
+        let isFullscreen = layout == .fullscreen
+        let inset = isFullscreen ? 0 : PresenterLayoutMetrics.spacing
+        let bottomInset = isFullscreen ? 0 : PresenterLayoutMetrics.toolbarReserve
+        let metrics = PresenterLayoutMetrics(
+            available: CGSize(
+                width: size.width - 2 * inset,
+                height: size.height - inset - bottomInset
+            ),
+            pageAspectRatio: viewModel.aspectRatio,
+            isEvenSplit: layout == .companion
+        )
+        let stack = isFullscreen
+            ? AnyLayout(ZStackLayout())
+            : metrics.isColumnBeside
+                ? AnyLayout(HStackLayout(spacing: PresenterLayoutMetrics.spacing))
+                : AnyLayout(VStackLayout(spacing: PresenterLayoutMetrics.spacing))
+        return stack {
+            slideArea(in: isFullscreen ? size : metrics.slideSize, layout: layout)
+            if !isFullscreen {
+                sideColumn(layout: layout, isBelowSlide: !metrics.isColumnBeside)
+                    .frame(width: metrics.columnSize.width, height: metrics.columnSize.height)
+            }
+        }
+        .padding(.horizontal, inset)
+        .padding(.top, inset)
+        .padding(.bottom, bottomInset)
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func sideColumn(layout: PresenterLayout, isBelowSlide: Bool) -> some View {
+        switch layout {
+        case .preview:
+            PreviewColumnView(viewModel: viewModel, isBelowSlide: isBelowSlide)
+        case .director:
+            DirectorColumnView(viewModel: viewModel)
+        case .companion:
+            CompanionColumnView(viewModel: viewModel)
+        case .fullscreen:
+            EmptyView()
+        }
+    }
+
+    /// Bereich der aktuellen Folie samt der an sie gebundenen Einblendungen
+    /// (Einfuege-Menue, Kontext-Karte).
+    private func slideArea(in size: CGSize, layout: PresenterLayout) -> some View {
+        ZStack {
+            pageSurface(in: size)
+
+            imageMenuAnchor(in: size)
+
+            // Kein grosser Countdown auf dem Geraet (E17): die Restzeit zeigt
+            // die Timer-Kapsel an der Steuerleiste, den Countdown nur der Beamer.
+
+            // Kontext-Karte des aktuellen Materials, oben rechts unter dem
+            // Beamer-Badge — reine Regieinfo auf dem Geraet. In der Regie steht
+            // die Phase dauerhaft in der Spalte.
+            if layout != .director, viewModel.showsPageContext,
+               let context = viewModel.currentPageContext {
+                VStack {
+                    HStack {
+                        Spacer()
+                        PageContextOverlay(context: context) {
+                            viewModel.showsPageContext = false
+                        }
+                    }
+                    .padding(.trailing, 24)
+                    .padding(.top, 64)
+                    Spacer()
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .contentShape(Rectangle())
+    }
+
     // MARK: - Seite und Canvas
 
     /// Seite und Canvas werden IMMER in der kanonischen Groesse layoutet und nur
     /// zur Darstellung skaliert (aspect fit). Die Strichkoordinaten sind dadurch
     /// geraete- und rotationsunabhaengig – Annotationen bleiben pro Seite
     /// lagestabil. Auch der Laserpointer wird so kanonisch erfasst.
+    ///
+    /// Der Zoom transformiert die Ebenen gemeinsam innerhalb des kanonischen
+    /// Rahmens (`PageZoomEffect`) und wird auf ihn beschnitten. Hit-Testing
+    /// invertiert die Transformation — Striche, Laserpointer, Langdruck, Drop
+    /// und Element-Taps bleiben kanonisch. Nur der Laserpointer-Punkt liegt
+    /// ausserhalb, damit er beim Zoomen nicht mitwaechst.
     private func pageSurface(in available: CGSize) -> some View {
         let canonical = viewModel.canonicalSize
         let scale = scaleFactor(for: canonical, in: available)
-        return ZStack {
+        let zoom = viewModel.pageZoom
+        return ZStack(alignment: .topLeading) {
+            zoomedLayers
+                .frame(width: canonical.width, height: canonical.height)
+                .modifier(PageZoomEffect(zoom: zoom))
+            if let point = viewModel.laserPointerPosition {
+                LaserPointerDotView(position: zoom.framePoint(for: point))
+            }
+        }
+        .frame(width: canonical.width, height: canonical.height)
+        .clipped()
+        .animation(.easeOut(duration: 0.15), value: viewModel.laserPointerPosition == nil)
+        .scaleEffect(scale)
+        .frame(width: canonical.width * scale, height: canonical.height * scale)
+    }
+
+    /// Alle Ebenen der Seite, die der Zoom gemeinsam transformiert.
+    private var zoomedLayers: some View {
+        ZStack {
             pageBackground
             // Eingefuegte Bilder unter dem Canvas: Striche liegen ueber ihnen.
             PageImagesLayer(viewModel: viewModel)
             PencilCanvasView(
                 drawing: viewModel.currentDrawing,
                 drawingVersion: viewModel.drawingVersion,
-                onDrawingChanged: { viewModel.updateDrawing($0) },
+                canonicalSize: viewModel.canonicalSize,
+                attachSurface: { viewModel.attachDrawingSurface() },
+                onDrawingChanged: { viewModel.updateDrawing($0, version: $1, surface: $2) },
                 onSwipeLeft: { viewModel.showNextPage() },
                 onSwipeRight: { viewModel.showPreviousPage() },
                 onLongPress: { point in
@@ -336,7 +498,10 @@ public struct PresentationView: View {
                     Task { await insertImage(data: data) }
                 },
                 isLaserPointerActive: viewModel.isLaserPointerActive,
-                allowsImageInsertion: configuration.allowsImageInsertion
+                allowsImageInsertion: configuration.allowsImageInsertion,
+                isZoomed: viewModel.pageZoom.isZoomed,
+                onZoom: { viewModel.zoom(by: $0, around: $1) },
+                onPanZoom: { viewModel.panZoom(by: $0) }
             )
             if viewModel.isLaserPointerActive {
                 LaserPointerCapture { viewModel.updateLaserPointer($0) }
@@ -352,14 +517,7 @@ public struct PresentationView: View {
                     viewModel.deleteSelectedImageElement()
                 }
             }
-            if let point = viewModel.laserPointerPosition {
-                LaserPointerDotView(position: point)
-            }
         }
-        .frame(width: canonical.width, height: canonical.height)
-        .animation(.easeOut(duration: 0.15), value: viewModel.laserPointerPosition == nil)
-        .scaleEffect(scale)
-        .frame(width: canonical.width * scale, height: canonical.height * scale)
     }
 
     @ViewBuilder

@@ -51,7 +51,13 @@ public final class SessionTimer {
     /// Restzeit als `mm:ss` (bzw. `h:mm:ss` ab einer Stunde) fuer die Anzeige.
     public var remainingText: String? {
         guard let remaining else { return nil }
-        let totalSeconds = Int(remaining.rounded(.up))
+        return Self.text(forRemaining: remaining)
+    }
+
+    /// Formatiert eine Restzeit als `mm:ss` bzw. `h:mm:ss` (aufgerundet auf
+    /// volle Sekunden) — dieselbe Schreibweise in allen Timer-Anzeigen.
+    public nonisolated static func text(forRemaining remaining: TimeInterval) -> String {
+        let totalSeconds = Int(max(0, remaining).rounded(.up))
         let hours = totalSeconds / 3600
         let minutes = (totalSeconds % 3600) / 60
         let seconds = totalSeconds % 60

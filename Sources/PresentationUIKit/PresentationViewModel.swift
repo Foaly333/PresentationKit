@@ -32,14 +32,35 @@ final class PresentationViewModel {
     /// Der Canvas uebernimmt die Zeichnung nur, wenn sich diese Version aendert –
     /// Nutzereingaben werden nie zurueckgesetzt (PKDrawing ist nicht Equatable).
     private(set) var drawingVersion = 0
+    /// true, sobald die erste Seite geladen ist (`start()` oder ein
+    /// Seitenwechsel). Vorher zeigt die Ansicht keine Seitenflaeche.
+    private(set) var hasLoadedPage = false
+    /// Zuletzt verlassene Seite samt der Version, unter der ihre Zeichnung im
+    /// Canvas stand. Eine Canvas-Meldung, die erst nach dem Seitenwechsel
+    /// eintrifft (Strichende kurz vor dem Blaettern), gehoert zu dieser Seite
+    /// und wird ihr direkt zugeschrieben, statt die neue Seite zu ueberschreiben.
+    private var departedDrawing: (version: Int, page: any PresentationPage)?
+    /// Kennung der juengsten Zeichenflaeche (`attachDrawingSurface()`). Nur
+    /// sie darf schreiben: Entsteht die Flaeche neu (SwiftUI baut die
+    /// Representable neu auf), sind Meldungen der alten Flaeche wirkungslos —
+    /// auch wenn sie dieselbe Version tragen. 0 = noch keine Flaeche
+    /// angemeldet (ViewModel-Tests ohne Flaeche). Bewusst nicht beobachtet:
+    /// die Anmeldung geschieht in `makeUIView` und darf keinen Durchlauf
+    /// ausloesen.
+    @ObservationIgnored private var activeDrawingSurface = 0
     /// Dekodiertes Basisbild der aktuellen Seite (Cache – das PNG wird nur beim
     /// Seitenwechsel dekodiert, nicht bei jedem Layout-Durchlauf); nil bei Whiteboard.
     private(set) var currentBaseImage: UIImage?
+    /// Live-Zeichnung seit dem Laden bzw. letzten Speichern geaendert. Ohne
+    /// Aenderung schreibt `saveCurrentDrawing()` nicht in die Seite — beim
+    /// Blaettern ohne neuen Strich entfallen so Serialisieren, Vergleich und
+    /// Speichern im Store der App.
+    @ObservationIgnored private var hasUnsavedDrawing = false
     /// Kanonische Canvas-Breite in Punkten. Annotationen werden IMMER in diesem
     /// Koordinatenraum gezeichnet und gespeichert – unabhaengig von Geraetegroesse
     /// und Rotation (die Darstellung skaliert per `scaleEffect`). Dadurch bleiben
     /// Striche pro Seite lagestabil.
-    static let canonicalWidth: CGFloat = 1024
+    nonisolated static let canonicalWidth: CGFloat = 1024
     /// Zielbreite der Seitenvorschau in Punkten (Seitenleiste und Grid).
     static let thumbnailWidth: CGFloat = 200
 
@@ -85,6 +106,45 @@ final class PresentationViewModel {
     /// Blendet die Kontext-Karte zum aktuellen Material ein.
     var showsPageContext = false
 
+    // MARK: - UI-State (Ansichtsmodus)
+
+    /// UserDefaults-Schluessel der zuletzt gewaehlten Ansicht.
+    static let presenterLayoutDefaultsKey = "praesentation.ansichtsmodus"
+    /// Gewaehlter Ansichtsmodus. Wirksam wird er nur bei regulaerer Breite
+    /// (`effectiveLayout(isRegularWidth:)`); der Beamer zeigt immer nur die Folie.
+    private(set) var presenterLayout: PresenterLayout = .fullscreen
+    /// true, sobald in dieser Sitzung selbst gewaehlt wurde — dann zieht ein
+    /// spaet verbundener Beamer den gemerkten Modus nicht mehr nach.
+    private var hasChosenPresenterLayout = false
+
+    // MARK: - UI-State (Zoom)
+
+    /// Zoom der aktuellen Seite (kanonischer Raum); faellt beim Seitenwechsel
+    /// auf 1 zurueck und wird nicht gespeichert. Der Beamer zeigt denselben
+    /// Ausschnitt.
+    private(set) var pageZoom = PageZoom.identity
+
+    // MARK: - UI-State (Vorschau der naechsten Folie)
+
+    /// Gerenderte Vorschau der Folgeseite samt Seiten-ID (Cache fuer genau
+    /// eine Seite); nur gueltig, solange die ID zur Folgeseite passt.
+    private(set) var nextPagePreview: RenderedPagePreview?
+    /// Zaehler, der jede moegliche Aenderung der Folgeseite markiert
+    /// (Seitenwechsel, verspaetete Zeichnung); die Vorschau-Spalte laedt bei
+    /// jeder Aenderung neu (`.task(id:)`).
+    private(set) var nextPagePreviewRevision = 0
+
+    // MARK: - UI-State (Begleitspalte)
+
+    /// Position der Begleitspalte; folgt beim Seitenwechsel der Regel in
+    /// `CompanionBrowser`, blaettert sonst nur ueber `showNextCompanionPage`
+    /// und `showPreviousCompanionPage`.
+    private(set) var companionBrowser = CompanionBrowser()
+    /// Begleitseiten der aktuellen Seite; nil ohne Begleitseiten.
+    private(set) var currentCompanionPages: CompanionPages?
+    /// Dekodiertes Bild der gezeigten Begleitseite samt Schluessel.
+    private(set) var companionImage: (key: CompanionImageKey, image: UIImage)?
+
     /// Kanonische Canvas-Groesse der aktuellen Seite (Hoehe folgt dem Seitenverhaeltnis).
     var canonicalSize: CGSize {
         CGSize(width: Self.canonicalWidth, height: Self.canonicalWidth / aspectRatio)
@@ -106,6 +166,12 @@ final class PresentationViewModel {
     /// Debounce-Intervall fuer das Speichern nach Strichende (in Tests auf 0 setzbar).
     private let saveDelay: Duration
     private var saveTask: Task<Void, Never>?
+    /// Schaltet Vorschau und Regie (`PresentationConfiguration.showsPresenterLayouts`).
+    let allowsPresenterLayouts: Bool
+    /// Speicher der gemerkten Ansicht (in Tests eine eigene Suite).
+    private let layoutDefaults: UserDefaults
+    /// Quelle der Begleitseiten (App); nil = kein Modus „Begleitspalte“.
+    let companion: PresentationCompanion?
 
     // MARK: - Init
 
@@ -116,7 +182,10 @@ final class PresentationViewModel {
         attachmentResolver: ((String) -> MediaTarget?)? = nil,
         saveDelay: Duration = .milliseconds(500),
         sessionTimer: SessionTimer = SessionTimer(),
-        progressService: AgendaProgressServiceProtocol = AgendaProgressService()
+        progressService: AgendaProgressServiceProtocol = AgendaProgressService(),
+        allowsPresenterLayouts: Bool = true,
+        layoutDefaults: UserDefaults = .standard,
+        companion: PresentationCompanion? = nil
     ) {
         self.pages = pages.sorted { $0.order < $1.order }
         self.store = store
@@ -125,6 +194,24 @@ final class PresentationViewModel {
         self.progressService = progressService
         self.saveDelay = saveDelay
         self.sessionTimer = sessionTimer
+        self.allowsPresenterLayouts = allowsPresenterLayouts
+        self.layoutDefaults = layoutDefaults
+        self.companion = companion
+        // Startmodus: ohne Beamer immer Vollbild (das Geraet ist dann das,
+        // was die Klasse sieht); verbindet sich der Beamer, zieht
+        // `reportExternalDisplay` den gemerkten Modus nach.
+        presenterLayout = .fullscreen
+        // Bewusst KEIN Laden der ersten Seite: `PresentationView.init` legt bei
+        // jeder Neuberechnung der Elternansicht ein Modell an, das SwiftUI
+        // sofort wieder verwirft. Das teure Lesen des Bild-Blobs passiert erst
+        // in `start()` beim ersten Erscheinen.
+    }
+
+    /// Laedt die erste Seite. Idempotent: Die Ansicht ruft es bei jedem
+    /// Erscheinen auf, geladen wird nur beim ersten Mal (bzw. gar nicht, wenn
+    /// schon ein Seitenwechsel geladen hat).
+    func start() {
+        guard !hasLoadedPage else { return }
         loadCurrentPage()
     }
 
@@ -182,6 +269,198 @@ final class PresentationViewModel {
         return nil
     }
 
+    /// Agenda-Punkt zur gezeigten Phase (Zuordnung ueber die gemeinsame ID).
+    var currentAgendaItem: AgendaItem? {
+        guard let items = agendaInput?.items,
+              let index = PhaseAlignment.agendaIndex(of: currentPageContext?.id, in: items)
+        else { return nil }
+        return items[index]
+    }
+
+    /// Gezeigte Phase fuer die Regie-Spalte: Seitenkontext, ergaenzt um Dauer
+    /// und Materialtitel des passenden Agenda-Punkts; nil ohne Kontext.
+    var currentPhase: PhaseSummary? {
+        guard let context = currentPageContext else { return nil }
+        return PhaseSummary(context: context, item: currentAgendaItem)
+    }
+
+    /// Naechste Phase: aus der Agenda, wenn die gezeigte Phase dort
+    /// vorkommt (auch Phasen ohne eigene Folien), sonst der naechste
+    /// abweichende Seitenkontext der Folgeseiten. nil am Ende.
+    var nextPhase: PhaseSummary? {
+        let current = currentPageContext
+        switch PhaseAlignment.nextAgendaItem(after: current?.id, in: agendaInput?.items ?? []) {
+        case .item(let item):
+            return PhaseSummary(item: item)
+        case .endOfAgenda:
+            return nil
+        case .unknown:
+            break
+        }
+        guard canGoForward else { return nil }
+        for index in (currentIndex + 1)..<pages.count {
+            if let context = PageContext(contextData: pages[index].contextData),
+               context.id != current?.id {
+                return PhaseSummary(context: context, item: nil)
+            }
+        }
+        return nil
+    }
+
+    /// Abgleich der gezeigten Phase mit der Soll-Phase des Status; nil, wenn
+    /// die gezeigte Phase nicht in der Agenda steht oder es (noch) keine
+    /// Soll-Phase gibt.
+    func scheduleDeviation(for status: AgendaStatus) -> ScheduleDeviation? {
+        let items = status.windows.map(\.item)
+        return PhaseAlignment.deviation(
+            shownIndex: PhaseAlignment.agendaIndex(of: currentPageContext?.id, in: items),
+            state: status.state,
+            itemCount: items.count
+        )
+    }
+
+    // MARK: - Ansichtsmodus
+
+    /// Modi, die diese Sitzung anbietet: die Begleitspalte nur mit Companion.
+    var availablePresenterLayouts: [PresenterLayout] {
+        PresenterLayout.allCases.filter { $0 != .companion || companion != nil }
+    }
+
+    /// Anzeigename eines Modus; die Begleitspalte heisst wie der Companion.
+    func title(for layout: PresenterLayout) -> String {
+        layout == .companion ? (companion?.title ?? layout.title) : layout.title
+    }
+
+    /// SF-Symbol eines Modus; die Begleitspalte nimmt das des Companions.
+    func systemImage(for layout: PresenterLayout) -> String {
+        layout == .companion ? (companion?.systemImage ?? layout.systemImage) : layout.systemImage
+    }
+
+    /// Zuletzt gewaehlter Modus (UserDefaults); Vollbild, wenn nichts gemerkt
+    /// ist oder der gemerkte Modus in dieser Sitzung fehlt (Begleitspalte
+    /// ohne Companion).
+    var rememberedPresenterLayout: PresenterLayout {
+        let layout = layoutDefaults.string(forKey: Self.presenterLayoutDefaultsKey)
+            .flatMap(PresenterLayout.init(rawValue:)) ?? .fullscreen
+        return availablePresenterLayouts.contains(layout) ? layout : .fullscreen
+    }
+
+    /// Wahl des Nutzers (Menue, ⌘1–⌘4): wirkt sofort und wird gemerkt.
+    func selectPresenterLayout(_ layout: PresenterLayout) {
+        guard allowsPresenterLayouts, availablePresenterLayouts.contains(layout) else { return }
+        presenterLayout = layout
+        hasChosenPresenterLayout = true
+        layoutDefaults.set(layout.rawValue, forKey: Self.presenterLayoutDefaultsKey)
+    }
+
+    /// Tatsaechlich gezeigter Modus: bei kompakter Breite (iPhone) und bei
+    /// abgeschalteten Modi immer Vollbild.
+    func effectiveLayout(isRegularWidth: Bool) -> PresenterLayout {
+        guard allowsPresenterLayouts, isRegularWidth,
+              availablePresenterLayouts.contains(presenterLayout) else { return .fullscreen }
+        return presenterLayout
+    }
+
+    // MARK: - Naechste Folie
+
+    /// Folgeseite der aktuellen Seite; nil auf der letzten Seite.
+    var nextPage: (any PresentationPage)? {
+        canGoForward ? pages[currentIndex + 1] : nil
+    }
+
+    /// Vorschaubild der Folgeseite, sofern es zu ihr passt.
+    var nextPagePreviewImage: UIImage? {
+        guard let preview = nextPagePreview, preview.pageID == nextPage?.id else { return nil }
+        return preview.image
+    }
+
+    /// Rendert die Folgeseite (Basisbild, Bild-Elemente, gespeicherte
+    /// Annotationen) im Hintergrund in kanonischer Breite — scharf genug fuer
+    /// die Nebenspalte, anders als die 200-pt-Kacheln. Ein Ergebnis, das
+    /// waehrend des Renderns durch Blaettern ueberholt wurde, wird verworfen.
+    func loadNextPagePreview() async {
+        guard let page = nextPage else {
+            nextPagePreview = nil
+            return
+        }
+        let revision = nextPagePreviewRevision
+        let input = PagePreviewInput(
+            baseImageData: page.isWhiteboard ? Data() : page.baseImageData,
+            drawingData: page.drawingData,
+            images: store.imageElements(on: page)
+                .sorted { $0.order < $1.order }
+                .map { PagePreviewInput.Image(data: $0.imageData, frame: $0.frame) }
+        )
+        let image = await Self.renderPagePreview(input, width: Self.canonicalWidth)
+        guard revision == nextPagePreviewRevision, let image else { return }
+        nextPagePreview = RenderedPagePreview(pageID: page.id, image: image)
+    }
+
+    /// Zeichnet eine Seite wie das Live-Rendering: Basisbild (Whiteboard:
+    /// weiss), Bild-Elemente, Annotationen — im kanonischen Raum der Breite
+    /// `width`, ein Pixel je Punkt.
+    @concurrent
+    nonisolated static func renderPagePreview(_ input: PagePreviewInput, width: CGFloat) async -> UIImage? {
+        let base = input.baseImageData.isEmpty ? nil : UIImage(data: input.baseImageData)
+        let aspect: CGFloat
+        if let base, base.size.height > 0 {
+            aspect = base.size.width / base.size.height
+        } else {
+            aspect = 4.0 / 3.0
+        }
+        let size = CGSize(width: width, height: width / aspect)
+        let bounds = CGRect(origin: .zero, size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawing = input.drawingData.isEmpty ? nil : try? PKDrawing(data: input.drawingData)
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            if let base {
+                base.draw(in: bounds)
+            } else {
+                UIColor.white.setFill()
+                context.fill(bounds)
+            }
+            // Bild-Rahmen liegen im 1024-pt-Raum — auf die Zielbreite umrechnen.
+            let factor = width / canonicalWidth
+            for element in input.images {
+                let frame = CGRect(x: element.frame.minX * factor, y: element.frame.minY * factor,
+                                   width: element.frame.width * factor, height: element.frame.height * factor)
+                UIImage(data: element.data)?.draw(in: frame)
+            }
+            if let drawing, !drawing.strokes.isEmpty {
+                let canonicalBounds = CGRect(x: 0, y: 0, width: canonicalWidth, height: canonicalWidth / aspect)
+                drawing.image(from: canonicalBounds, scale: factor).draw(in: bounds)
+            }
+        }
+    }
+
+    // MARK: - Zoom
+
+    /// Pinch: zoomt um den relativen Faktor; der Seitenpunkt `anchor` bleibt stehen.
+    func zoom(by factor: CGFloat, around anchor: CGPoint) {
+        pageZoom = pageZoom.zoomed(by: factor, around: anchor, pageSize: canonicalSize)
+    }
+
+    /// Verschieben im Zoom; `delta` in Seitenpunkten (Inhalt folgt den Fingern).
+    func panZoom(by delta: CGSize) {
+        pageZoom = pageZoom.panned(by: delta, pageSize: canonicalSize)
+    }
+
+    /// ⌘+: naechste Stufe.
+    func zoomIn() {
+        pageZoom = pageZoom.steppedIn(pageSize: canonicalSize)
+    }
+
+    /// ⌘−: vorige Stufe.
+    func zoomOut() {
+        pageZoom = pageZoom.steppedOut(pageSize: canonicalSize)
+    }
+
+    /// ⌘0 und Schaltflaeche der Steuerleiste: zurueck auf 100 %.
+    func resetZoom() {
+        pageZoom = .identity
+    }
+
     // MARK: - Seitennavigation
 
     func showNextPage() {
@@ -204,6 +483,7 @@ final class PresentationViewModel {
     /// Speichert die Zeichnung der bisherigen Seite und laedt die der neuen.
     private func move(to index: Int) {
         saveCurrentDrawing()
+        rememberDepartedDrawing()
         currentIndex = index
         loadCurrentPage()
     }
@@ -267,8 +547,15 @@ final class PresentationViewModel {
 
     /// Meldung des `ExternalDisplayController`. Beim Trennen werden Freeze und
     /// Blackout zurueckgesetzt – ohne Beamer sind sie gegenstandslos.
+    ///
+    /// Solange in dieser Sitzung noch nicht selbst gewaehlt wurde, folgt der
+    /// Ansichtsmodus dem Beamer: verbunden → gemerkter Modus (der Beamer
+    /// verbindet sich oft erst kurz nach dem Oeffnen), getrennt → Vollbild.
     func reportExternalDisplay(connected: Bool) {
         isExternalDisplayConnected = connected
+        if !hasChosenPresenterLayout {
+            presenterLayout = connected && allowsPresenterLayouts ? rememberedPresenterLayout : .fullscreen
+        }
         guard !connected else { return }
         setBlackout(false)
         setFrozen(false)
@@ -289,11 +576,17 @@ final class PresentationViewModel {
 
     /// Erzeugt das Standbild fuer den Freeze: Basisbild plus eingefuegte Bilder
     /// plus aktuelle Zeichnung im kanonischen Seitenraum – deckungsgleich mit
-    /// dem Live-Rendering.
+    /// dem Live-Rendering. Bei Zoom haelt es genau den sichtbaren Ausschnitt
+    /// fest (in voller Aufloesung), so wie der Beamer ihn gerade zeigt.
     private func makeFreezeSnapshot() -> UIImage {
         let size = canonicalSize
         let bounds = CGRect(origin: .zero, size: size)
+        let zoom = pageZoom
+        let visible = zoom.visibleRect(in: size)
         return UIGraphicsImageRenderer(size: size).image { context in
+            // Ausschnitt auf die volle Bildflaeche abbilden.
+            context.cgContext.scaleBy(x: zoom.scale, y: zoom.scale)
+            context.cgContext.translateBy(x: -visible.minX, y: -visible.minY)
             if let image = currentBaseImage {
                 image.draw(in: bounds)
             } else {
@@ -304,7 +597,7 @@ final class PresentationViewModel {
                 elementImages[element.id]?.draw(in: element.frame)
             }
             guard !currentDrawing.strokes.isEmpty else { return }
-            currentDrawing.image(from: bounds, scale: 2).draw(in: bounds)
+            currentDrawing.image(from: visible, scale: 2 * zoom.scale).draw(in: visible)
         }
     }
 
@@ -316,6 +609,7 @@ final class PresentationViewModel {
     /// oder in-memory, je nach Implementierung).
     func insertWhiteboardPage() {
         saveCurrentDrawing()
+        rememberDepartedDrawing()
         let newOrder = (currentPage?.order ?? -1) + 1
 
         // Nachfolgende Seiten ruecken eine Position weiter, damit die
@@ -335,10 +629,30 @@ final class PresentationViewModel {
 
     // MARK: - Zeichnung
 
-    /// Vom Canvas bei jedem Strichende gemeldet; Speichern erfolgt debounced,
+    /// Vom Canvas bei jedem Strichende gemeldet, zusammen mit der Version, die
+    /// das meldende Canvas gerade anzeigt. Nur Meldungen zur aktuellen Version
+    /// werden Live-Zeichnung; eine verspaetete Meldung zur zuletzt verlassenen
+    /// Seite landet direkt in deren `drawingData` (der letzte Strich vor dem
+    /// Blaettern geht so nicht verloren); alles Aeltere — auch der Stand vor
+    /// „Zeichnung loeschen“ — wird verworfen. Speichern erfolgt debounced,
     /// damit nicht jeder Strich einzeln in den Store schreibt.
-    func updateDrawing(_ drawing: PKDrawing) {
+    ///
+    /// `surface` ist die Kennung der meldenden Zeichenflaeche
+    /// (`attachDrawingSurface()`); Meldungen einer abgeloesten Flaeche werden
+    /// verworfen, gleich welche Version sie tragen. Der Standardwert 0 gilt
+    /// nur, solange keine Flaeche angemeldet ist (Tests ohne Flaeche).
+    func updateDrawing(_ drawing: PKDrawing, version: Int, surface: Int = 0) {
+        guard surface == activeDrawingSurface else { return }
+        guard version == drawingVersion else {
+            if let departed = departedDrawing, departed.version == version {
+                departed.page.drawingData = drawing.dataRepresentation()
+                // Die verlassene Seite kann die Folgeseite sein (Zurueckblaettern).
+                nextPagePreviewRevision += 1
+            }
+            return
+        }
         currentDrawing = drawing
+        hasUnsavedDrawing = true
         saveTask?.cancel()
         let delay = saveDelay
         saveTask = Task { [weak self] in
@@ -348,13 +662,39 @@ final class PresentationViewModel {
         }
     }
 
+    /// Meldet eine neu entstandene Zeichenflaeche an und liefert, womit ihr
+    /// Canvas zu befuellen ist: die aktuelle Live-Zeichnung samt Version. Ab
+    /// jetzt schreibt nur noch diese Flaeche; jede fruehere ist stumm. So kann
+    /// eine leer oder veraltet gestartete Flaeche die Live-Zeichnung nicht
+    /// ueberschreiben, und eine abgebaute nichts mehr nachmelden.
+    func attachDrawingSurface() -> DrawingSurfaceLease {
+        activeDrawingSurface += 1
+        return DrawingSurfaceLease(
+            surface: activeDrawingSurface,
+            drawing: currentDrawing,
+            version: drawingVersion
+        )
+    }
+
     /// Schreibt die Live-Zeichnung in die aktuelle Seite (Persistenz uebernimmt
     /// der Store der App; im Vorschau-Modus bleibt sie im Speicher, damit sie
-    /// beim Vor-/Zurueckblaettern erhalten bleibt).
+    /// beim Vor-/Zurueckblaettern erhalten bleibt). Ohne Aenderung seit dem
+    /// Laden bzw. letzten Speichern wird nichts geschrieben.
     func saveCurrentDrawing() {
         saveTask?.cancel()
-        guard let page = currentPage else { return }
+        guard hasUnsavedDrawing, let page = currentPage else { return }
         page.drawingData = currentDrawing.dataRepresentation()
+        hasUnsavedDrawing = false
+    }
+
+    /// Merkt sich vor einem Seitenwechsel Seite und Version der gerade
+    /// angezeigten Zeichnung (siehe `departedDrawing`).
+    private func rememberDepartedDrawing() {
+        guard let page = currentPage else {
+            departedDrawing = nil
+            return
+        }
+        departedDrawing = (drawingVersion, page)
     }
 
     /// Setzt die Annotationen der aktuellen Seite zurueck (Live-Zustand und
@@ -362,6 +702,7 @@ final class PresentationViewModel {
     func clearCurrentDrawing() {
         saveTask?.cancel()
         currentDrawing = PKDrawing()
+        hasUnsavedDrawing = false
         drawingVersion += 1
         guard let page = currentPage else { return }
         page.drawingData = Data()
@@ -608,12 +949,18 @@ final class PresentationViewModel {
     /// Laedt Zeichnung, Basisbild und Bild-Elemente der aktuellen Seite in den
     /// Live-Zustand.
     private func loadCurrentPage() {
+        hasLoadedPage = true
+        // Zoom gilt je Seite (E9); jeder Seitenwechsel kann die Folgeseite aendern.
+        pageZoom = .identity
+        nextPagePreviewRevision += 1
+
         if let page = currentPage, !page.drawingData.isEmpty,
            let drawing = try? PKDrawing(data: page.drawingData) {
             currentDrawing = drawing
         } else {
             currentDrawing = PKDrawing()
         }
+        hasUnsavedDrawing = false
         drawingVersion += 1
 
         if let page = currentPage, !page.isWhiteboard, !page.baseImageData.isEmpty {
@@ -621,6 +968,8 @@ final class PresentationViewModel {
         } else {
             currentBaseImage = nil
         }
+
+        updateCompanionPages()
 
         selectImageElement(nil)
         if let page = currentPage {
@@ -633,4 +982,116 @@ final class PresentationViewModel {
             images[element.id] = UIImage(data: element.imageData)
         }
     }
+}
+
+// MARK: - Begleitspalte
+
+extension PresentationViewModel {
+
+    /// Kennung des Bildes, das die Begleitspalte gerade zeigen soll; nil auf
+    /// Seiten ohne Begleitseiten. Die Spalte laedt bei jeder Aenderung neu.
+    var companionImageKey: CompanionImageKey? {
+        guard companionBrowser.isShowing, let group = companionBrowser.groupID else { return nil }
+        return CompanionImageKey(groupID: group, index: companionBrowser.index)
+    }
+
+    /// Bild der gezeigten Begleitseite, sofern es zum Schluessel passt.
+    var currentCompanionImage: UIImage? {
+        guard let cached = companionImage, cached.key == companionImageKey else { return nil }
+        return cached.image
+    }
+
+    /// Seitenanzeige der Spalte, z. B. „2 / 3“; nil ohne Begleitseiten.
+    var companionPageLabel: String? {
+        guard companionBrowser.isShowing else { return nil }
+        return "\(companionBrowser.index + 1) / \(companionBrowser.pageCount)"
+    }
+
+    /// Hinweis auf Seiten ohne Begleitseiten (vom Companion oder Standardtext).
+    var companionEmptyMessage: String {
+        companion?.emptyMessage ?? localized("Keine Begleitseite zu dieser Seite.")
+    }
+
+    /// Blaettert nur in der Spalte — die Praesentation bleibt stehen.
+    func showNextCompanionPage() {
+        companionBrowser.showNext()
+    }
+
+    /// Blaettert nur in der Spalte — die Praesentation bleibt stehen.
+    func showPreviousCompanionPage() {
+        companionBrowser.showPrevious()
+    }
+
+    /// Laedt und dekodiert das Bild der gezeigten Begleitseite (Dekodieren im
+    /// Hintergrund). Ein Ergebnis, das durch Blaettern ueberholt wurde, wird
+    /// verworfen.
+    func loadCompanionImage() async {
+        guard let key = companionImageKey, let pages = currentCompanionPages,
+              pages.groupID == key.groupID else { return }
+        if companionImage?.key == key { return }
+        guard let data = await pages.loadImageData(key.index), !Task.isCancelled else { return }
+        let image = await Self.decodeCompanionImage(data)
+        guard let image, companionImageKey == key else { return }
+        companionImage = (key, image)
+    }
+
+    /// Dekodiert die Bilddaten vollstaendig, damit die Spalte nicht beim
+    /// ersten Zeichnen auf dem Hauptthread dekodiert.
+    @concurrent
+    nonisolated static func decodeCompanionImage(_ data: Data) async -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
+    }
+
+    /// Fragt beim Seitenwechsel die Begleitseiten der neuen Seite ab und
+    /// setzt die Position nach der Regel in `CompanionBrowser`.
+    func updateCompanionPages() {
+        guard let companion, let page = currentPage,
+              let pages = companion.pages(for: page) else {
+            currentCompanionPages = nil
+            companionBrowser.hide()
+            return
+        }
+        currentCompanionPages = pages
+        companionBrowser.show(groupID: pages.groupID, pageCount: pages.pageCount,
+                              startIndex: pages.startIndex)
+    }
+}
+
+/// Gruppe und Index einer Begleitseite (Cache-Schluessel des Spaltenbilds).
+nonisolated struct CompanionImageKey: Hashable, Sendable {
+    let groupID: String
+    let index: Int
+}
+
+// MARK: - Vorschau der naechsten Folie
+
+/// Sendbare Eingabe fuer das Hintergrund-Rendering einer Seitenvorschau.
+nonisolated struct PagePreviewInput: Sendable {
+    struct Image: Sendable {
+        let data: Data
+        /// Rahmen im kanonischen 1024-pt-Raum.
+        let frame: CGRect
+    }
+
+    /// Basisbild (PNG); leer bei Whiteboard.
+    let baseImageData: Data
+    let drawingData: Data
+    /// Bild-Elemente in Z-Reihenfolge.
+    let images: [Image]
+}
+
+/// Gerenderte Vorschau einer Seite samt ihrer ID.
+struct RenderedPagePreview {
+    let pageID: UUID
+    let image: UIImage
+}
+
+/// Anmeldung einer Zeichenflaeche (`attachDrawingSurface()`): Kennung der
+/// Flaeche und die Zeichnung samt Version, mit der ihr erstes Canvas befuellt
+/// wird, bevor es Eingaben annimmt.
+struct DrawingSurfaceLease {
+    let surface: Int
+    let drawing: PKDrawing
+    let version: Int
 }

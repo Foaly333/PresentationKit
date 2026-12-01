@@ -3,7 +3,9 @@
 //  PresentationUIKit
 //
 //  Steuerleiste des Praesentationsmodus in drei Zonen: links Sitzung, Mitte
-//  Navigation, rechts Werkzeuge und Ausgabe. Das Beamer-Menue (Freeze/Blackout)
+//  Navigation, rechts Werkzeuge und Ausgabe. Zoom-Schaltflaeche (nur bei Zoom)
+//  und Umschalter der Ansichtsmodi sitzen vorn in der rechten Zone. Das
+//  Beamer-Menue (Freeze/Blackout)
 //  erscheint nur bei verbundenem externem Display; die uebrigen Werkzeuge
 //  schaltet die `PresentationConfiguration`. Der `accessory`-Slot nimmt
 //  App-Chrome auf, ohne dass in die Leiste hineingepatcht werden muss.
@@ -18,6 +20,11 @@ struct PresentationToolbar: View {
     let configuration: PresentationConfiguration
     let end: () -> Void
     let insertWhiteboard: () -> Void
+    /// Wirksamer Ansichtsmodus (bei kompakter Breite immer Vollbild).
+    let layout: PresenterLayout
+    /// Umschalter der Ansichtsmodi (nur bei regulaerer Breite und
+    /// eingeschalteten Modi).
+    let showsLayoutMenu: Bool
     /// App-Chrome-Slot (rechte Zone); nil = kein Zusatz.
     let accessory: AnyView?
 
@@ -39,7 +46,6 @@ struct PresentationToolbar: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.black.opacity(0.6), in: Capsule())
-        .padding(.bottom, 8)
     }
 
     private var divider: some View {
@@ -118,6 +124,14 @@ struct PresentationToolbar: View {
 
     private var toolsZone: some View {
         HStack(spacing: 18) {
+            if viewModel.pageZoom.isZoomed {
+                zoomResetButton
+            }
+
+            if showsLayoutMenu {
+                layoutMenu
+            }
+
             if configuration.showsLaserPointer {
                 Button {
                     viewModel.setLaserPointer(active: !viewModel.isLaserPointerActive)
@@ -140,7 +154,8 @@ struct PresentationToolbar: View {
 
             clearButton
 
-            if viewModel.currentPageContext != nil {
+            // In der Regie steht die Phase dauerhaft in der Spalte.
+            if viewModel.currentPageContext != nil, layout != .director {
                 pageContextButton
             }
 
@@ -164,6 +179,57 @@ struct PresentationToolbar: View {
             .accessibilityIdentifier("praesentation.steuerleiste.einklappen")
             .accessibilityLabel(Text(localized("Steuerleiste einklappen")))
         }
+    }
+
+    // MARK: - Ansichtsmodus und Zoom
+
+    /// Menue der Ansichtsmodi; das Symbol zeigt den aktiven Modus.
+    private var layoutMenu: some View {
+        Menu {
+            ForEach(viewModel.availablePresenterLayouts) { option in
+                Button {
+                    viewModel.selectPresenterLayout(option)
+                } label: {
+                    Label(viewModel.title(for: option),
+                          systemImage: option == layout ? "checkmark" : viewModel.systemImage(for: option))
+                }
+                .accessibilityIdentifier("praesentation.ansichtsmodus.\(option.identifierSuffix)")
+            }
+        } label: {
+            Image(systemName: viewModel.systemImage(for: layout))
+        }
+        .accessibilityIdentifier("praesentation.ansichtsmodus")
+        .accessibilityLabel(Text(localized("Ansicht")))
+        .accessibilityValue(Text(viewModel.title(for: layout)))
+    }
+
+    /// Zeigt den Zoomfaktor; Tipp stellt 100 % wieder her.
+    private var zoomResetButton: some View {
+        Button {
+            viewModel.resetZoom()
+        } label: {
+            // Einzeilig mit fester Breite: Platzhalter ist der breiteste Wert
+            // (500 %), die Leiste springt beim Zoomen nicht und bricht nie um.
+            HStack(spacing: 6) {
+                Image(systemName: "minus.magnifyingglass")
+                ZStack(alignment: .trailing) {
+                    Text(Self.zoomText(PageZoom.maximumScale))
+                        .hidden()
+                    Text(Self.zoomText(viewModel.pageZoom.scale))
+                }
+                .lineLimit(1)
+                .monospacedDigit()
+            }
+            .font(.title3)
+            .fixedSize()
+        }
+        .accessibilityIdentifier("praesentation.zoom.zuruecksetzen")
+        .accessibilityLabel(Text(localized("Zoom zurücksetzen")))
+        .accessibilityValue(Text(Self.zoomText(viewModel.pageZoom.scale)))
+    }
+
+    private static func zoomText(_ scale: CGFloat) -> String {
+        Double(scale).formatted(.percent.precision(.fractionLength(0)))
     }
 
     // MARK: - Agenda-Chip
@@ -243,19 +309,14 @@ struct PresentationToolbar: View {
     }
 
     private var timerButton: some View {
+        // Nur das Symbol mit fester Breite: Die Restzeit steht in der eigenen
+        // Kapsel neben der Leiste (`TimerCapsuleView`), die Leiste aendert
+        // beim Starten und Stoppen weder Breite noch Lage.
         Button {
             showsTimerPopover = true
         } label: {
-            if viewModel.sessionTimer.isActive {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Label(viewModel.sessionTimer.remainingText ?? "",
-                          systemImage: "timer")
-                        .labelStyle(.titleAndIcon)
-                        .font(.title3.monospacedDigit())
-                }
-            } else {
-                Image(systemName: "timer")
-            }
+            Image(systemName: "timer")
+                .foregroundStyle(viewModel.sessionTimer.isActive ? Color.accentColor : .white)
         }
         .accessibilityIdentifier("praesentation.timer")
         .accessibilityLabel(Text(localized("Arbeitsphasen-Timer")))
