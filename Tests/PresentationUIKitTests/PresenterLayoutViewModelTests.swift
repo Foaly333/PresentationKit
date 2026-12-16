@@ -43,7 +43,8 @@ struct PresenterLayoutViewModelTests {
         pages: [TransientPresentationPage],
         store: PresentationPageStore = TransientPresentationStore(),
         agenda: [AgendaItem]? = nil,
-        allowsPresenterLayouts: Bool = true
+        allowsPresenterLayouts: Bool = true,
+        companion: PresentationCompanion? = nil
     ) -> PresentationViewModel {
         let sut = PresentationViewModel(
             pages: pages,
@@ -53,7 +54,8 @@ struct PresenterLayoutViewModelTests {
             },
             saveDelay: .zero,
             allowsPresenterLayouts: allowsPresenterLayouts,
-            layoutDefaults: defaults
+            layoutDefaults: defaults,
+            companion: companion
         )
         sut.start()
         return sut
@@ -138,7 +140,9 @@ struct PresenterLayoutViewModelTests {
 
     @Test("Bei kompakter Breite ist immer Vollbild wirksam", arguments: PresenterLayout.allCases)
     func effectiveLayout_compactIsFullscreen(layout: PresenterLayout) {
-        let sut = makeSut(pages: Self.pages(1))
+        // Mit Companion, sonst ist die Begleitspalte nicht waehlbar.
+        let companion = PresentationCompanion(title: "Begleitung", systemImage: "doc") { _ in nil }
+        let sut = makeSut(pages: Self.pages(1), companion: companion)
         sut.selectPresenterLayout(layout)
 
         #expect(sut.effectiveLayout(isRegularWidth: false) == .fullscreen)

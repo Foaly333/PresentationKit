@@ -70,6 +70,25 @@ public protocol PresentationPageStore {
 
     /// Bild-Elemente einer Seite (unsortiert; das ViewModel sortiert nach `order`).
     func imageElements(on page: any PresentationPage) -> [any PresentationPageImage]
+
+    /// Seite, auf der die Praesentation beginnen soll (z. B. die zuletzt
+    /// gezeigte). Wird genau einmal beim ersten Erscheinen gelesen, nicht im
+    /// Initialisierer der Ansicht. nil oder eine ID, die keine Seite der
+    /// Sitzung traegt: Start auf der ersten Seite. Standard: nil.
+    var resumePageID: UUID? { get }
+
+    /// Meldet jede Seite, die aktuell wird — beim Start, beim Blaettern, beim
+    /// Direktsprung und nach dem Einfuegen eines Whiteboards, sofort und nicht
+    /// erst beim Beenden. Laeuft bei jedem Seitenwechsel auf dem MainActor und
+    /// sollte deshalb guenstig sein. Standard: tut nichts.
+    func pageDidBecomeCurrent(_ page: any PresentationPage)
+}
+
+/// Standardimplementierungen: Stores ohne Wiederaufnahme beginnen auf der
+/// ersten Seite und brauchen nichts zu ergaenzen.
+public extension PresentationPageStore {
+    var resumePageID: UUID? { nil }
+    func pageDidBecomeCurrent(_ page: any PresentationPage) {}
 }
 
 // MARK: - ForEach-Huellen

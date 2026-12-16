@@ -54,6 +54,23 @@ InteractiveElement.elements(from: markers, page: i, pageSizePt: size,
                             kinds: config.elementKinds)
 ```
 
+## Auf der zuletzt gezeigten Seite fortsetzen
+
+Ein eigener `PresentationPageStore` kann die Präsentation dort beginnen lassen,
+wo sie zuletzt stand. Beide Anforderungen haben eine Standardimplementierung;
+wer sie weglässt, beginnt wie bisher auf der ersten Seite.
+
+```swift
+var resumePageID: UUID? { lastPages[documentID] }        // nil/unbekannt → Seite 1
+
+func pageDidBecomeCurrent(_ page: any PresentationPage) {
+    lastPages[documentID] = page.id                      // bei jedem Seitenwechsel
+}
+```
+
+Gemerkt wird die Seiten-ID, nicht die Nummer — eingefügte Whiteboards
+verschieben so nichts. `resumePageID` wird einmal beim ersten Erscheinen gelesen.
+
 ## Beamer (externes Display)
 
 `PresentationView` spiegelt die Praesentation selbststaendig auf einen

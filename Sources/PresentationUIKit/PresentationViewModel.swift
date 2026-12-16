@@ -207,11 +207,16 @@ final class PresentationViewModel {
         // in `start()` beim ersten Erscheinen.
     }
 
-    /// Laedt die erste Seite. Idempotent: Die Ansicht ruft es bei jedem
-    /// Erscheinen auf, geladen wird nur beim ersten Mal (bzw. gar nicht, wenn
-    /// schon ein Seitenwechsel geladen hat).
+    /// Laedt die Startseite: die vom Store genannte (`resumePageID`), sonst
+    /// die erste. Idempotent: Die Ansicht ruft es bei jedem Erscheinen auf,
+    /// geladen wird nur beim ersten Mal (bzw. gar nicht, wenn schon ein
+    /// Seitenwechsel geladen hat — der gewinnt gegen die gemerkte Seite).
     func start() {
         guard !hasLoadedPage else { return }
+        if let resumeID = store.resumePageID,
+           let index = pages.firstIndex(where: { $0.id == resumeID }) {
+            currentIndex = index
+        }
         loadCurrentPage()
     }
 
@@ -947,7 +952,8 @@ final class PresentationViewModel {
     }
 
     /// Laedt Zeichnung, Basisbild und Bild-Elemente der aktuellen Seite in den
-    /// Live-Zustand.
+    /// Live-Zustand und meldet sie dem Store. Jeder Weg auf eine Seite (Start,
+    /// Blaettern, Sprung, Whiteboard) laeuft hier durch.
     private func loadCurrentPage() {
         hasLoadedPage = true
         // Zoom gilt je Seite (E9); jeder Seitenwechsel kann die Folgeseite aendern.
@@ -980,6 +986,10 @@ final class PresentationViewModel {
         }
         elementImages = currentImageElements.reduce(into: [:]) { images, element in
             images[element.id] = UIImage(data: element.imageData)
+        }
+
+        if let page = currentPage {
+            store.pageDidBecomeCurrent(page)
         }
     }
 }

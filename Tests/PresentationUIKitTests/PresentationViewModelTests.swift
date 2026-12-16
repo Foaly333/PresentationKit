@@ -31,6 +31,44 @@ final class MockAgendaProgressService: AgendaProgressServiceProtocol {
     }
 }
 
+/// Store mit eigener Wiederaufnahme: nennt eine Startseite und protokolliert
+/// die gemeldeten Seiten. Alles Uebrige uebernimmt der Transient-Store.
+final class ResumingPageStore: PresentationPageStore {
+
+    private let base = TransientPresentationStore()
+    var resumePageID: UUID?
+    private(set) var reportedPageIDs: [UUID] = []
+
+    init(resumePageID: UUID? = nil) {
+        self.resumePageID = resumePageID
+    }
+
+    var isPersistent: Bool { true }
+
+    func makeWhiteboardPage(order: Int) -> any PresentationPage {
+        base.makeWhiteboardPage(order: order)
+    }
+
+    @discardableResult
+    func makeImageElement(
+        on page: any PresentationPage, imageData: Data, frame: CGRect, order: Int
+    ) -> any PresentationPageImage {
+        base.makeImageElement(on: page, imageData: imageData, frame: frame, order: order)
+    }
+
+    func deleteImageElement(_ element: any PresentationPageImage, on page: any PresentationPage) {
+        base.deleteImageElement(element, on: page)
+    }
+
+    func imageElements(on page: any PresentationPage) -> [any PresentationPageImage] {
+        base.imageElements(on: page)
+    }
+
+    func pageDidBecomeCurrent(_ page: any PresentationPage) {
+        reportedPageIDs.append(page.id)
+    }
+}
+
 @Suite("PresentationViewModel Tests")
 @MainActor
 struct PresentationViewModelTests {
@@ -244,6 +282,102 @@ struct PresentationViewModelTests {
         #expect((try? PKDrawing(data: pages[0].drawingData))?.strokes.count == 1)
         #expect((try? PKDrawing(data: pages[1].drawingData))?.strokes.count == 2)
         #expect(pages[2].drawingData.isEmpty || (try? PKDrawing(data: pages[2].drawingData))?.strokes.count == 0)
+    }
+
+    // MARK: - Wiederaufnahme (resumePageID, pageDidBecomeCurrent)
+
+    @Test("start() beginnt auf der vom Store genannten Seite und laedt deren Inhalt")
+    func start_withResumePage_startsThere() {
+        let pages = Self.pages([0, 1, 2])
+        pages[2].drawingData = Self.sampleDrawing().dataRepresentation()
+        let store = ResumingPageStore(resumePageID: pages[2].id)
+        let sut = PresentationViewModel(pages: pages, store: store, saveDelay: .zero)
+
+        // Der Initialisierer wertet die gemerkte Seite nicht aus (nichts laden).
+        #expect(sut.currentIndex == 0)
+        #expect(store.reportedPageIDs.isEmpty)
+
+        sut.start()
+
+        #expect(sut.currentIndex == 2)
+        #expect(sut.currentDrawing.strokes.count == 1)
+        // Genau ein Ladevorgang — Seite 1 wird nicht vorher geladen oder gemeldet.
+        #expect(sut.drawingVersion == 1)
+        #expect(store.reportedPageIDs == [pages[2].id])
+    }
+
+    @Test("Unbekannte gemerkte Seite: Start auf der ersten Seite")
+    func start_withUnknownResumePage_startsOnFirstPage() {
+        let pages = Self.pages([0, 1])
+        let store = ResumingPageStore(resumePageID: UUID())
+        let sut = makeSut(pages: pages, store: store)
+
+        #expect(sut.currentIndex == 0)
+        #expect(store.reportedPageIDs == [pages[0].id])
+    }
+
+    @Test("Store ohne eigene Implementierung beginnt auf der ersten Seite")
+    func start_withDefaultStore_startsOnFirstPage() {
+        let store: PresentationPageStore = TransientPresentationStore()
+        let sut = makeSut(pages: Self.pages([0, 1]), store: store)
+        sut.showNextPage()
+
+        #expect(store.resumePageID == nil)
+        #expect(sut.currentIndex == 1)
+        // Neue Sitzung mit demselben Store: nichts gemerkt.
+        #expect(makeSut(pages: Self.pages([0, 1]), store: store).currentIndex == 0)
+    }
+
+    @Test("Start, Blaettern, Sprung und Whiteboard melden die neue Seite sofort")
+    func pageChanges_areReportedImmediately() throws {
+        let pages = Self.pages([0, 1, 2, 3])
+        let store = ResumingPageStore()
+        let sut = makeSut(pages: pages, store: store)
+        #expect(store.reportedPageIDs == [pages[0].id])
+
+        sut.showNextPage()
+        #expect(store.reportedPageIDs.last == pages[1].id)
+        sut.jump(to: 3)
+        #expect(store.reportedPageIDs.last == pages[3].id)
+        sut.showPreviousPage()
+        #expect(store.reportedPageIDs.last == pages[2].id)
+        sut.insertWhiteboardPage()
+        let whiteboard = try #require(sut.currentPage)
+        #expect(whiteboard.isWhiteboard)
+        #expect(store.reportedPageIDs.last == whiteboard.id)
+        #expect(store.reportedPageIDs.count == 5)
+
+        // Wirkungslose Navigation und das Beenden melden nichts.
+        sut.jump(to: sut.currentIndex)
+        sut.jump(to: 99)
+        sut.end()
+        #expect(store.reportedPageIDs.count == 5)
+    }
+
+    @Test("Zweites start() springt nicht auf die gemerkte Seite zurueck")
+    func start_again_keepsCurrentPage() {
+        let pages = Self.pages([0, 1, 2])
+        let store = ResumingPageStore(resumePageID: pages[2].id)
+        let sut = makeSut(pages: pages, store: store)
+        sut.showPreviousPage()
+
+        sut.start()
+
+        #expect(sut.currentIndex == 1)
+        #expect(store.reportedPageIDs == [pages[2].id, pages[1].id])
+    }
+
+    @Test("Seitenwechsel vor start() gewinnt gegen die gemerkte Seite")
+    func start_afterEarlyPageChange_ignoresResumePage() {
+        let pages = Self.pages([0, 1, 2])
+        let store = ResumingPageStore(resumePageID: pages[2].id)
+        let sut = PresentationViewModel(pages: pages, store: store, saveDelay: .zero)
+        sut.showNextPage()
+
+        sut.start()
+
+        #expect(sut.currentIndex == 1)
+        #expect(store.reportedPageIDs == [pages[1].id])
     }
 
     // MARK: - Direktsprung (Seitenleiste und Grid)
