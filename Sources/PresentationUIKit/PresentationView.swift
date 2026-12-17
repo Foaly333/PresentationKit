@@ -51,6 +51,8 @@ public struct PresentationView: View {
     @State private var imageInsertionPoint: CGPoint = .zero
     /// Bild-Element unter dem Langdruck (fuer Bearbeiten/Loeschen im Menue).
     @State private var hitImageID: UUID?
+    /// Zwischenablage bietet ein Bild an (Stand beim Oeffnen des Menues).
+    @State private var pasteboardHasImage = false
     @State private var showsPhotoPicker = false
     @State private var photoSelection: PhotosPickerItem?
     @State private var showsFilePicker = false
@@ -312,17 +314,23 @@ public struct PresentationView: View {
                 viewModel.deleteImageElement(hitID)
             }
         }
-        Button(localized("Aus Zwischenablage einfügen")) { insertFromPasteboard() }
+        if pasteboardHasImage {
+            Button(localized("Aus Zwischenablage einfügen")) { insertFromPasteboard() }
+        }
         Button(localized("Aus Fotos einfügen")) { showsPhotoPicker = true }
         Button(localized("Aus Dateien einfügen")) { showsFilePicker = true }
     }
 
     private func insertFromPasteboard() {
-        guard let image = UIPasteboard.general.image, let data = image.pngData() else {
-            imageError = localized("Die Zwischenablage enthält kein Bild.")
-            return
+        let pageID = viewModel.currentPage?.id
+        Task {
+            let data = await PasteboardImageReader.imageData(in: .general)
+            // Zugesagte Daten koennen dauern: Der Punkt gehoert zur Seite des Menues.
+            guard viewModel.currentPage?.id == pageID else { return }
+            // Ohne Daten (Einsetzen abgelehnt, Zusage nicht eingeloest) meldet
+            // `insertImage` den Fehlschlag; „kein Bild“ waere dann falsch.
+            await insertImage(data: data)
         }
-        Task { await insertImage(data: data) }
     }
 
     private func insertImage(data: Data?) async {
@@ -491,6 +499,7 @@ public struct PresentationView: View {
                 onLongPress: { point in
                     imageInsertionPoint = point
                     hitImageID = viewModel.imageElement(at: point)?.id
+                    pasteboardHasImage = PasteboardImageReader.hasImage(in: .general)
                     imageMenuPoint = point
                 },
                 onImageDropped: { data, point in
@@ -498,6 +507,7 @@ public struct PresentationView: View {
                     Task { await insertImage(data: data) }
                 },
                 isLaserPointerActive: viewModel.isLaserPointerActive,
+                isToolPickerVisible: viewModel.isToolPickerVisible,
                 allowsImageInsertion: configuration.allowsImageInsertion,
                 isZoomed: viewModel.pageZoom.isZoomed,
                 onZoom: { viewModel.zoom(by: $0, around: $1) },

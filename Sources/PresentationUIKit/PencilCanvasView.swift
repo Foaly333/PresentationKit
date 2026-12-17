@@ -146,6 +146,8 @@ struct PencilCanvasView: UIViewRepresentable {
     let onImageDropped: (Data, CGPoint) -> Void
     /// Im Laserpointer-Modus nimmt der Canvas keine Zeicheneingaben entgegen.
     let isLaserPointerActive: Bool
+    /// Werkzeugpalette sichtbar (`PresentationViewModel.isToolPickerVisible`).
+    let isToolPickerVisible: Bool
     /// Schaltet Langdruck-/Rechtsklick-Menue und Drop-Ziel (Konfiguration).
     let allowsImageInsertion: Bool
     /// Seite ist gezoomt: Verschieben aktiv, Blaettern per Wischgeste ruht.
@@ -172,7 +174,10 @@ struct PencilCanvasView: UIViewRepresentable {
         coordinator.installCanvas(drawing: lease.drawing, version: lease.version, size: canonicalSize)
         // Sichtbarkeit von ToolPicker und First Responder ueber denselben
         // nachgelagerten Weg wie in updateUIView.
-        coordinator.updateResponder(laserPointerActive: isLaserPointerActive)
+        coordinator.updateResponder(
+            laserPointerActive: isLaserPointerActive,
+            toolPickerVisible: isToolPickerVisible
+        )
         return container
     }
 
@@ -206,7 +211,10 @@ struct PencilCanvasView: UIViewRepresentable {
         // synchron ab und meldet die Hierarchie-Aenderung mitten in den
         // SwiftUI-Update-Durchlauf zurueck — AttributeGraph erkennt einen Ring
         // (gleiches Muster wie PDFView.setDocument, TypstKit 0.2.3).
-        coordinator.updateResponder(laserPointerActive: isLaserPointerActive)
+        coordinator.updateResponder(
+            laserPointerActive: isLaserPointerActive,
+            toolPickerVisible: isToolPickerVisible
+        )
     }
 
     static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
@@ -265,6 +273,8 @@ struct PencilCanvasView: UIViewRepresentable {
         /// Zuletzt gemeldeter Laserpointer-Zustand, fuer das Zurueckholen des
         /// First Responders nach Ende einer Texteingabe.
         private var laserPointerActive = false
+        /// Zuletzt gemeldete Sichtbarkeit der Palette, ebenfalls dafuer.
+        private var toolPickerVisible = true
 
         init(
             onDrawingChanged: @escaping (PKDrawing, Int, Int) -> Void,
@@ -301,7 +311,7 @@ struct PencilCanvasView: UIViewRepresentable {
         @objc private func textInputDidEnd() {
             isTextInputActive = false
             guard !isDismantled else { return }
-            updateResponder(laserPointerActive: laserPointerActive)
+            updateResponder(laserPointerActive: laserPointerActive, toolPickerVisible: toolPickerVisible)
         }
 
         // MARK: - Canvas-Austausch
@@ -493,8 +503,9 @@ struct PencilCanvasView: UIViewRepresentable {
         /// abgeloeste Canvases ab — all das aendert die View-Hierarchie bzw.
         /// den Responder synchron und darf nicht aus `updateUIView` heraus
         /// direkt erfolgen.
-        func updateResponder(laserPointerActive: Bool) {
+        func updateResponder(laserPointerActive: Bool, toolPickerVisible: Bool) {
             self.laserPointerActive = laserPointerActive
+            self.toolPickerVisible = toolPickerVisible
             responderChange?.cancel()
             responderChange = Task { @MainActor in
                 guard !Task.isCancelled, let canvas else { return }
@@ -507,8 +518,9 @@ struct PencilCanvasView: UIViewRepresentable {
                 }
                 // Sichtbarkeit fuer das neue Canvas VOR dem Responder-Wechsel
                 // setzen: der Picker wandert dann ohne Ausblenden vom alten zum
-                // neuen Canvas.
-                toolPicker.setVisible(!laserPointerActive, forFirstResponder: canvas)
+                // neuen Canvas. Ausblenden aendert nur die Sichtbarkeit — Werkzeug,
+                // Farbe und Lage haelt derselbe `toolPicker`.
+                toolPicker.setVisible(toolPickerVisible, forFirstResponder: canvas)
                 // Erst nach Einbau in die View-Hierarchie moeglich (in makeUIView zu frueh).
                 // Nicht, solange ein Textfeld den Fokus hat (P9).
                 if !laserPointerActive, !isTextInputActive, canvas.window != nil, !canvas.isFirstResponder {

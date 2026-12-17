@@ -402,16 +402,6 @@
         }
       }
     },
-    "Die Zwischenablage enthält kein Bild." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The clipboard does not contain an image."
-          }
-        }
-      }
-    },
     "Die referenzierte URL oder der Anhang konnte nicht aufgelöst werden." : {
       "localizations" : {
         "en" : {

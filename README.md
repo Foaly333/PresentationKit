@@ -71,6 +71,15 @@ func pageDidBecomeCurrent(_ page: any PresentationPage) {
 Gemerkt wird die Seiten-ID, nicht die Nummer — eingefügte Whiteboards
 verschieben so nichts. `resumePageID` wird einmal beim ersten Erscheinen gelesen.
 
+## Bilder einfügen
+
+Langdruck (oder Rechtsklick) auf die Folie öffnet das Einfüge-Menü: Zwischenablage,
+Fotos, Dateien. „Aus Zwischenablage einfügen“ erscheint nur, wenn dort ein Bild
+angeboten wird. Geprüft werden dafür nur die Typangaben, der Inhalt erst beim
+Einfügen — die Systemfrage „Einsetzen erlauben?“ kommt also nicht schon beim Öffnen
+des Menüs. Gelesen werden alle Objekte der Ablage und jeder Bildtyp
+(`PasteboardImageReader`), nicht nur `UIPasteboard.image`.
+
 ## Beamer (externes Display)
 
 `PresentationView` spiegelt die Praesentation selbststaendig auf einen

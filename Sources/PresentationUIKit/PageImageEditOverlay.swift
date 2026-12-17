@@ -19,6 +19,9 @@ struct PageImageEditOverlay: View {
     /// Loeschen laeuft ueber die umgebende View (dort haengt die Aktionsleiste).
     let onDelete: () -> Void
 
+    /// Feststehender Raum der Seite (kanonische Punkte) fuer den Eckgriff.
+    private static let pageSpace = "praesentation.bild.seite"
+
     var body: some View {
         if let element = viewModel.selectedImageElement {
             ZStack(alignment: .topLeading) {
@@ -31,6 +34,7 @@ struct PageImageEditOverlay: View {
             .frame(width: viewModel.canonicalSize.width,
                    height: viewModel.canonicalSize.height,
                    alignment: .topLeading)
+            .coordinateSpace(.named(Self.pageSpace))
         }
     }
 
@@ -107,8 +111,11 @@ struct PageImageEditOverlay: View {
             .onEnded { _ in viewModel.commitLiveImageFrame() }
     }
 
+    /// Im Raum der Seite gemessen: Der Griff wandert beim Skalieren selbst mit —
+    /// in seinem eigenen Raum fehlte der Translation der schon gegangene Weg,
+    /// und die Ecke folgte dem Finger nur halb.
     private func scaleGesture(for element: any PresentationPageImage) -> some Gesture {
-        DragGesture()
+        DragGesture(coordinateSpace: .named(Self.pageSpace))
             .onChanged { value in
                 let base = element.frame
                 let width = base.width + value.translation.width

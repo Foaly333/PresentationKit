@@ -82,6 +82,10 @@ final class PresentationViewModel {
     /// Umschalten ueber `setLaserPointer(active:)` – Zustandswechsel raeumen
     /// die Position mit ab (kein `didSet`, das mit `@Observable` unzuverlaessig ist).
     private(set) var isLaserPointerActive = false
+    /// Werkzeugpalette von PencilKit: ruht im Laserpointer-Modus und solange die
+    /// Seitenuebersicht offen ist — sie schwebt ueber allen Views und verdeckte
+    /// dort Kacheln und „Schliessen“.
+    var isToolPickerVisible: Bool { !isLaserPointerActive && !showsPageGrid }
     /// Aktuelle Zeigerposition im kanonischen Koordinatenraum; nil = ausgeblendet.
     private(set) var laserPointerPosition: CGPoint?
 

@@ -769,6 +769,23 @@ struct PresentationViewModelTests {
         #expect(sut.pages.map { $0.order } == [0, 1, 2])
     }
 
+    // MARK: - Werkzeugpalette
+
+    @Test("Palette ruht bei offener Seitenuebersicht und im Laserpointer-Modus", arguments: [
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+    ])
+    func toolPicker_visibility(showsPageGrid: Bool, laserPointer: Bool, expected: Bool) {
+        let sut = makeSut(pages: Self.pages([0, 1]))
+
+        sut.showsPageGrid = showsPageGrid
+        sut.setLaserPointer(active: laserPointer)
+
+        #expect(sut.isToolPickerVisible == expected)
+    }
+
     // MARK: - Bild-Elemente
 
     @Test("Bild einfuegen zentriert um den Punkt und waehlt das Element aus")
